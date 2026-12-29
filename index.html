@@ -219,9 +219,11 @@ input[type=checkbox]{width:18px;height:18px;accent-color:var(--accent);flex:none
 .cogroup{margin-top:14px;border:1px solid var(--border);border-radius:10px;overflow:hidden}
 .cogroup h2{margin:0;padding:7px 14px;font-size:14px;background:var(--accent-soft);color:var(--accent-text)}
 .co{display:flex;border-top:1px solid var(--border)}.co:hover{background:var(--surface)}.co.sel{background:var(--accent-soft)}
-.comain{flex:1;min-width:0;display:grid;grid-template:"n w s x"/minmax(130px,1.1fr) 64px 124px minmax(0,2fr);gap:2px 14px;align-items:center;padding:9px 0 9px 14px;min-height:46px}
+.comain{flex:1;min-width:0;display:grid;grid-template:"n w s x"/minmax(130px,1.1fr) 64px 176px minmax(0,2fr);gap:2px 14px;align-items:center;padding:9px 0 9px 14px;min-height:46px}
 .cn{grid-area:n;font-weight:600;overflow-wrap:anywhere}.cw{grid-area:w}.cs{grid-area:s;font-size:12px;color:var(--text-muted)}.cx{grid-area:x;font-size:13px;min-width:0;overflow-wrap:anywhere}
-.steps{display:flex;gap:3px;margin-top:3px}.steps i{flex:1;max-width:24px;height:4px;border-radius:2px;background:var(--border)}.steps .on{background:var(--accent)}
+.csl{display:flex;gap:6px;align-items:center;justify-content:space-between;white-space:nowrap}.tag.me{background:var(--danger-soft);color:var(--danger)}
+.steps{display:flex;gap:3px;margin-top:5px}.steps i{flex:1;height:6px;border-radius:3px;background:var(--cell);overflow:hidden}.steps .iv{flex:1.6;display:flex}.steps u{flex:1;text-decoration:none}.steps u+u{border-left:2px dotted var(--bg)}.steps .on{background:var(--accent)}
+.prog .steps i{height:10px;border-radius:5px}.prog .btns{margin:10px 0 0}.prog .sub{margin:8px 0 0}.pair{display:grid;grid-template-columns:1fr 1fr;gap:12px}
 .colink{display:grid;place-items:center;flex:none;width:44px;color:var(--accent-text)}.colink svg{display:block;width:18px;height:18px}
 .btn[aria-pressed=true]{background:var(--accent);color:#fff}
 .chat{display:flex;flex-direction:column;height:100%}.log{flex:1;min-height:0;overflow-y:auto;padding:16px;display:flex;flex-direction:column;gap:12px;align-items:flex-start}
@@ -244,7 +246,7 @@ label.check{display:flex;align-items:center;gap:8px;font-size:14px;color:var(--t
 @container(max-width:640px){
 .home{grid-template-columns:minmax(0,1fr);grid-template-rows:none;height:auto}
 .wide-only{display:none}
-.comain{grid-template:"n w" "x s"/minmax(0,1fr) auto}.cw{justify-self:end}.cs{text-align:right}.steps{justify-content:flex-end;min-width:72px}.colist,.tlist{padding:0 10px 16px}
+.comain{grid-template:"n w" "x s"/minmax(0,1fr) auto}.cw{justify-self:end}.cs{width:150px}.colist,.tlist{padding:0 10px 16px}
 }
 @media(max-width:899px){
 body{font-size:15px}
@@ -273,7 +275,8 @@ const KEY = "shukatsu";
 const TABS = [["home","ホーム"],["events","予定"],["mail","メール"],["tasks","タスク"],["companies","企業"],["chat","Claude"]];
 const DAILY = "普段";
 const TYPES = ["面接","ES","説明会","適性検査","その他"];
-const STAGES = ["気になる","ES・適性検査","面談・面接","結果待ち"];
+// 数字は済んだところ。0は棒を塗らない
+const STAGES = ["気になる","エントリー済み","書類提出済み","面接"];
 const WD = "日月火水木金土";
 const MAIL_CATS = {reply:"要返信",wait:"返信待ち",date:"日程・締切",info:"お知らせ",done:"完了",other:"就活以外",trash:"ゴミ箱"};
 const DRAFT_CATS = {dclaude:"Claudeの下書き",dme:"自分の下書き"};
@@ -332,7 +335,7 @@ const holidayName = (date) => holidaysOf(Number(date.slice(0, 4)))[date] || "";
 
 let events = [], mails = [];
 const seed = {hide:[],
-  meet:{},tasks:[],auto:{},stage:{},login:{},ind:{},wish:{},added:{},chat:[],got:[],practice:[],
+  meet:{},tasks:[],auto:{},stage:{},login:{},ind:{},wish:{},added:{},iv:{},wait:{},chat:[],got:[],practice:[],
   drafts:{},notes:{},cats:{},side:216,det:0,read:[],star:[],sites:[{name:"career-tetsujin",url:"https://career-tetsujin.jp/"},{name:"Goodfind",url:"https://www.goodfind.jp/"}],home:[["week",1],["claude",1],["mail",1],["tasks",1],["sites",2]]};
 let old;
 try { old = JSON.parse(localStorage.getItem(KEY)) || {}; } catch { old = {}; }
@@ -935,6 +938,8 @@ const openTasks = () => [...st.tasks.filter(t => !t.done),...autoTasks().filter(
 const findTask = id => st.tasks.find(t => t.id===id) || autoTasks().find(t => t.id===id);
 function markAuto(id,change) { st.auto[id] = {...(Object.hasOwn(st.auto,id) ? st.auto[id] : {}),...change}; save(); render(); }
 function setDone(t,on) {
+  const sent = on && t.type==="ES" && t.company && st.stage[t.company]<2 && (t.auto ? t.id.endsWith("|send") : t.by==="claude" && /提出|出す/.test(t.title));
+  if (sent) { st.stage[t.company] = 2; delete st.wait[t.company]; }
   if (t.reply && on) return markReplied(t.mail);
   if (t.auto) return markAuto(t.id,{done:on});
   st.tasks.find(x => x.id===t.id).done = on; save(); render();
@@ -976,12 +981,45 @@ const wishRank = c => { const i = WISH.indexOf(wishOf(c)); return i<0 ? 9 : i; }
 const byInd = cs => INDS.map(([n]) => [n,cs.filter(c => indOf(c)===n).sort((a,b) => wishRank(a)-wishRank(b))]).filter(x => x[1].length);
 // その企業の、次にやること（予定と、期限つきのタスクのうち早いほう）
 const nextOf = c => [...events.filter(e => e.company===c && !e.cont && e.date>=T).map(e => ({date:e.date,start:e.start || "",title:e.title})),...st.tasks.filter(t => t.company===c && !t.done && t.due>=T).map(t => ({date:t.due,start:"",title:t.title}))].sort((a,b) => (a.date+a.start).localeCompare(b.date+b.start))[0];
+// ===== 進み具合：エントリー → 書類 → 面接。面接は回数で区切る =====
+const ivOf = c => { const x = Object.hasOwn(st.iv,c) ? st.iv[c] : {}; return {n:x.n || 0,k:x.k || 0}; };
+const stageText = c => { const {n,k} = ivOf(c); return st.stage[c]<3 ? STAGES[st.stage[c]] : n ? `面接 ${k}/${n}回` : k ? `面接 ${k}回済み` : "面接へ"; };
+// どちらの番か。自分で選んでいなければ、メール・予定・締切から決める
+function turnOf(c) {
+  const own = Object.hasOwn(st.wait,c) && st.wait[c], by = (who,why) => ({who,why,own:!!own});
+  if (own) return by(own,"自分で選びました");
+  const ms = mails.filter(m => m.company===c);
+  if (ms.some(m => m.cat==="reply")) return by("me","返信がまだのメールがあります");
+  const sure = [...events.filter(e => e.company===c && !e.cont && e.date>=T && (isDue(e) || e.type==="面接")),...st.tasks.filter(t => t.company===c && !t.done && t.due>=T).map(t => ({date:t.due,title:t.title,type:t.type}))].filter(e => !/見込み/.test(e.title)).sort((a,b) => a.date.localeCompare(b.date))[0];
+  if (sure) return by("me",`${label(sure.date)} ${sure.title.replace(c,"").trim() || sure.type}があります`);
+  if (ms.some(m => m.cat==="wait")) return by("them","送ったメールの返事を待っています");
+  return [by("",""),by("them","締切がまだ出ていません"),by("them","書類の結果を待っています"),by("them",ivOf(c).k ? "面接の結果か、次の案内を待っています" : "面接の案内を待っています")][st.stage[c]];
+}
+const turnTag = c => { const {who} = turnOf(c); return who && tag(who==="me" ? "自分待ち" : "企業待ち",who==="me" ? "me" : "n"); };
+function bar3(c) {
+  const at = st.stage[c], {n,k} = ivOf(c), parts = n || k+1;
+  return el("span",{className:"steps","aria-hidden":"true"},el("i",{className:at>0 ? "on" : ""}),el("i",{className:at>1 ? "on" : ""}),
+    el("i",{className:"iv"},Array.from({length:parts},(_,i) => el("u",{className:at>2 && i<k ? "on" : ""}))));
+}
+// 段階が動いたら、自分で選んだ「どちら待ち」は古くなるので消す
+function setStage(c,at,iv) { st.stage[c] = at; if (iv) st.iv[c] = iv; delete st.wait[c]; save(); render(); }
+function progressView(c) {
+  const at = st.stage[c], {n,k} = ivOf(c), turn = turnOf(c), own = turn.own ? turn.who : "";
+  const pickOne = (name,items,now,set) => el("div",{className:"btns",role:"group","aria-label":name},items.map(([v,text]) => el("button",{type:"button",className:"btn","aria-pressed":String(v===now),onclick:() => set(v)},text)));
+  const num = (from,to,now,text,set) => el("select",{onchange:e => set(Number(e.target.value))},Array.from({length:to-from+1},(_,i) => el("option",{value:String(i+from),selected:i+from===now},text(i+from))));
+  return el("div",{className:"box prog"},el("div",{className:"bar"},el("b",{},stageText(c)),turnTag(c)),bar3(c),
+    turn.why && el("p",{className:"sub"},turn.why),
+    pickOne("選考の段階",STAGES.map((x,i) => [i,x]),at,v => setStage(c,v)),
+    at>2 && el("div",{className:"pair"},el("label",{},"面接は全部で",num(0,8,n,v => v ? `${v}回` : "まだ分からない",v => setStage(c,3,{n:v,k:v ? Math.min(k,v) : k}))),
+      el("label",{},"終わった面接",num(0,n || 8,k,v => `${v}回`,v => setStage(c,3,{n,k:v})))),
+    el("p",{className:"sub",style:"margin:10px 0 0"},"いま、どちら待ち？"),pickOne("どちら待ちか",[["","自動"],["me","自分待ち"],["them","企業待ち"]],own,v => { if (v) st.wait[c] = v; else delete st.wait[c]; save(); render(); }));
+}
 function board(id) {
   const shown = p => companies(p).filter(c => !ui.company || c===ui.company), main = shown(false), practice = shown(true);
-  const line = c => { const n = nextOf(c), guess = n && /見込み/.test(n.title), what = n && n.title.replace(c,"").replace(/（見込み）|・見込み(?=）)/g,"").trim(), i = st.stage[c], w = wishOf(c), url = safeUrl(st.login[c] || "");
+  const line = c => { const n = nextOf(c), guess = n && /見込み/.test(n.title), what = n && n.title.replace(c,"").replace(/（見込み）|・見込み(?=）)/g,"").trim(), w = wishOf(c), url = safeUrl(st.login[c] || "");
     return el("div",{className:"co"+(id===c ? " sel" : "")},el("button",{type:"button",className:"comain",onclick:() => show("companies",c)},
       el("b",{className:"cn"},c),el("span",{className:"cw"},w && tag(w,w==="メイン" ? "a" : w==="堅い枠" ? "" : "n")),
-      el("span",{className:"cs"},STAGES[i],el("span",{className:"steps","aria-hidden":"true"},STAGES.map((_,k) => el("i",{className:k<=i ? "on" : ""})))),
+      el("span",{className:"cs"},el("span",{className:"csl"},stageText(c),turnTag(c)),bar3(c)),
       el("span",{className:"cx"},n ? [el("b",{},label(n.date))," ",what,guess && el("span",{className:"sub"},"　見込み")] : el("span",{className:"sub"},"予定なし"))),
       url ? el("a",{className:"colink",href:url.href,target:"_blank",rel:"noopener noreferrer","aria-label":c+"のマイページを開く",title:"マイページ",onclick:e => { if (innerWidth<900 || e.ctrlKey || e.metaKey || e.shiftKey) return; e.preventDefault(); openBeside(url.href); }},icon("link")) : el("span",{className:"colink"})); };
   const group = ([name,cs]) => el("section",{className:"cogroup","aria-label":name},el("h2",{},name,el("span",{className:"count"},`${cs.length}社`)),cs.map(line));
@@ -1063,7 +1101,7 @@ function chatContext(q) {
   const cs = Object.keys(st.stage), about = cs.filter(c => c===ui.company || q.includes(c)), part = (name,rows) => `## ${name}\n${rows.length ? rows.join("\n") : "なし"}`;
   const evs = events.filter(e => e.type!==DAILY && !e.cont && e.date>=T).sort((a,b) => (a.date+(a.start || "")).localeCompare(b.date+(b.start || ""))).slice(0,40);
   return [`今日は${T}（${WD[day(T).getDay()]}）`,ui.company && `今見ている企業: ${ui.company}`,
-    part("企業（業界、志望度、段階、締切の有無）",cs.map(c => `- ${c}: ${[indOf(c),wishOf(c) || "志望度は未設定",STAGES[st.stage[c]],hasDue(c) ? "締切あり" : "締切なし",isPractice(c) && "対策企業（練習用）"].filter(Boolean).join("、")}`)),
+    part("企業（業界、志望度、段階、締切の有無）",cs.map(c => `- ${c}: ${[indOf(c),wishOf(c) || "志望度は未設定",stageText(c),{me:"自分待ち",them:"企業待ち"}[turnOf(c).who],hasDue(c) ? "締切あり" : "締切なし",isPractice(c) && "対策企業（練習用）"].filter(Boolean).join("、")}`)),
     part("就活の予定",evs.map(e => `- ${e.date} ${e.start || ""} ${full(e)}（${e.type}）`)),
     part("残っているタスク",[...st.tasks.filter(t => !t.done),...autoTasks().filter(t => !t.done && !t.hidden && t.from<=add(T,14))].sort(byDue).slice(0,40).map(t => `- ${t.due || "期限なし"} ${[t.company,t.title].filter(Boolean).join(" ")}${t.why ? `（${t.why}）` : ""}${t.docs ? `（必要書類: ${t.docs}）` : ""}`)),
     part("最近のメール",mails.filter(m => !["other","trash"].includes(m.cat)).slice(0,25).map(m => `- ${m.date} ${m.from}「${m.subject}」（${MAIL_CATS[m.cat]}）`)),
@@ -1424,12 +1462,11 @@ const details = {
   companies(c) {
     if (!Object.hasOwn(st.stage,c)) return null;
     const ev = events.filter(e => e.company===c), ms = mails.filter(m => m.company===c), ts = [...st.tasks,...autoTasks().filter(t => !t.done && !t.hidden)].filter(t => t.company===c).sort((a,b) => a.done-b.done || byDue(a,b));
-    const sel = el("select",{onchange:e => { st.stage[c] = Number(e.target.value); save(); render(); }},STAGES.map((s,i) => el("option",{value:String(i),selected:st.stage[c]===i},s)));
     const check = el("input",{type:"checkbox",checked:isPractice(c),onchange:e => { st.practice = e.target.checked ? [...st.practice,c] : st.practice.filter(x => x!==c); save(); render(); }});
-    return [el("h2",{},c," ",isPractice(c) && tag("対策企業")),btn("この企業についてClaudeに聞く",() => { ui.company = c; go("chat"); }),el("label",{},"選考の段階",sel),
+    return [el("h2",{},c," ",isPractice(c) && tag("対策企業")),btn("この企業についてClaudeに聞く",() => { ui.company = c; go("chat"); }),progressView(c),
       el("label",{},"業界",el("select",{onchange:e => { st.ind[c] = e.target.value; save(); render(); }},INDS.map(([n]) => el("option",{value:n,selected:indOf(c)===n},n)))),
       el("label",{},"志望度",el("select",{onchange:e => { st.wish[c] = e.target.value; save(); render(); }},["",...WISH].map(w => el("option",{value:w,selected:wishOf(c)===w},w || "未設定")))),el("label",{className:"check"},check,"対策企業（面接・GDの練習用）にする"),el("h3",{},"ログインページ"),...loginView(c),el("h3",{},"締切調べ（毎朝6時ごろ）"),...lookView(c),el("h3",{},"企業研究"),...noteView(c),el("h3",{},"予定"),ev.map(e => eventRow(e)),el("h3",{},"メール"),ms.map(m => mailRow(m)),el("h3",{},"タスク"),ts.map(t => taskRow(t)),
-      el("div",{className:"btns"},btn("一覧から外す",() => { if (!confirm(`${c}を企業の一覧から外しますか？予定・メール・タスクは残ります。`)) return; for (const k of ["stage","login","ind","wish","added"]) delete st[k][c]; st.practice = st.practice.filter(x => x!==c); if (ui.company===c) ui.company = ""; save(); syncCompanies(); show(); }))];
+      el("div",{className:"btns"},btn("一覧から外す",() => { if (!confirm(`${c}を企業の一覧から外しますか？予定・メール・タスクは残ります。`)) return; for (const k of ["stage","login","ind","wish","added","iv","wait"]) delete st[k][c]; st.practice = st.practice.filter(x => x!==c); if (ui.company===c) ui.company = ""; save(); syncCompanies(); show(); }))];
   }
 };
 function editForm(e,m) {
@@ -1550,6 +1587,12 @@ const was = gm; gm = {...gm,me:"me.job@gmail.com"}; const ra = (subject,body,nam
     st.tasks = [{id:"m1",by:"claude",company:"A社",type:"ES",title:"ESを出す",due:add(T,5),done:false}];
     console.assert(!get(one("ES","A社 ES締切",5)).some(t => t.id.endsWith("send")) && get(one("ES","A社 ES締切",6)).filter(t => t.task).length===3,"Claudeが入れたタスクと重ねない");
     [events,mails,st.tasks,st.auto,st.stage,st.added,st.notes] = keep; }
+  { const keep = [events,mails,st.tasks,st.stage,st.iv,st.wait]; events = []; mails = []; st.tasks = []; st.wait = {}; st.iv = {A:{n:5,k:2}}; st.stage = {A:3,B:1,C:0};
+    const on = c => bar3(c).querySelectorAll(".on").length;
+    console.assert(on("A")===4 && bar3("A").querySelectorAll("u").length===5 && on("B")===1 && on("C")===0 && stageText("A")==="面接 2/5回","進み具合の棒");
+    const was = turnOf("B").who; st.tasks = [{id:"1",company:"B",title:"ESを出す",due:add(T,3),done:false}]; const now = turnOf("B").who; st.tasks[0].title += "（見込み）";
+    console.assert(was==="them" && now==="me" && turnOf("B").who==="them" && turnOf("C").who==="","どちら待ちか");
+    [events,mails,st.tasks,st.stage,st.iv,st.wait] = keep; }
   const pl = h => plainOf(cleanHtml(h));
   console.assert(pl('a<div><br></div><div>b</div>')==="a\n\nb" && pl('<div>a<br>b</div><ul><li>c</li></ul><ol><li>d</li><li><a href="https://a.jp/">e</a></li></ol>')==="a\nb\n・c\n1. d\n2. e (https://a.jp/)","飾りのない文");
   const ch = (h,o) => el("div",{},cleanHtml(h,o)).innerHTML;
