@@ -270,7 +270,7 @@ body{font-size:15px}
 <div id="app"><nav id="nav" aria-label="メニュー"></nav><button type="button" id="shade" aria-label="絞り込みを閉じる"></button><aside id="side" aria-label="絞り込み"></aside><button type="button" id="grip"></button><header id="head"></header><main id="view"></main><div id="dgrip" role="separator" tabindex="0" aria-orientation="vertical" aria-label="一覧と詳細の境目" title="ドラッグで幅を変更、ダブルクリックで元の幅"></div><aside id="detail" aria-label="詳細"></aside></div>
 <script>
 "use strict";
-// 予定は自作カレンダーから読むだけ。メールはGmailから読み、送信と下書きの保存は本人がボタンを押したときだけ。ほかに入力した内容はこの端末の localStorage にだけ保存する
+// 予定は自作カレンダーから読み、メールで見つけた予定だけを書き足す。メールはGmailから読み、送信と下書きの保存は本人がボタンを押したときだけ。ほかに入力した内容はこの端末の localStorage にだけ保存する
 const KEY = "shukatsu";
 const TABS = [["home","ホーム"],["events","予定"],["mail","メール"],["tasks","タスク"],["companies","企業"],["chat","Claude"]];
 const DAILY = "普段";
@@ -342,7 +342,7 @@ try { old = JSON.parse(localStorage.getItem(KEY)) || {}; } catch { old = {}; }
 const st = {...structuredClone(seed),...old};
 // リンク置き場ができる前に保存した並びには、週の予定の次に足す
 if (old.home && !old.sites) st.home.splice(1,0,["sites",2]);
-// ===== 自作カレンダーとの接続（読み取りだけ。書き込む処理は置かない） =====
+// ===== 自作カレンダーとの接続（書き込むのは、メールで見つけた予定の追加だけ。今ある予定は変えない） =====
 const CAL_KEY = "shukatsu-cal";
 let cal = {owner:"udon-st",repo:"calendar-data",token:"",at:0,daily:true,raw:null};
 try { cal = {...cal,...JSON.parse(localStorage.getItem(CAL_KEY))}; } catch {}
@@ -402,10 +402,12 @@ function buildEvents() {
     for (let d = add(from,-span); d<=to; d = add(d,1)) if (occurrenceIndex(e,d)>=0 && !e.exdates.includes(d)) put(d,`${e.id}@${d}`);
   }
   // メールで見つけた予定は、同じ日時の予定がまだないときだけ足す
-  for (const m of mails) { const x = m.slot, id = x && `mail-${m.thread}-${x.date}-${x.start.replace(":","")}`;
-    if (x && !st.hide.includes(id) && !events.some(e => sameSlot(e,x))) events.push({id,mail:m.id,title:`${m.company || slotName(m)} ${x.type}`,company:m.company,type:x.type,date:x.date,start:x.start,end:x.end,until:"",note:""}); }
+  for (const m of mails) { const x = m.cat!=="trash" && m.slot, id = x && `mail-${m.thread}-${x.date}-${x.start.replace(":","")}`;
+    if (x && !st.hide.includes(id) && !events.some(e => e.id===id || isSlot(e,x))) events.push({id,mail:m.id,title:`${m.company || slotName(m)} ${x.type}`,company:m.company,type:x.type,date:x.date,start:x.start,end:x.end,until:"",note:""}); }
 }
 const sameSlot = (e,x) => e.date===x.date && e.start===x.start;
+// 同じ時刻のゼミやバイトを、面接と取り違えない
+const isSlot = (e,x) => sameSlot(e,x) && (e.type!==DAILY || guessType(e.title)!=="その他");
 const slotName = m => [...m.subject.matchAll(/【([^】]{2,30})】/g)].map(x => x[1]).find(x => !/重要|至急|再送|案内|お知らせ|連絡|日程|面接|選考|確認/.test(x)) || m.from;
 // メールの文から、面接・説明会・適性検査の日時を1つ探す。候補がいくつもあるとき、締切、過ぎた日時は出さない
 // shortcut: 「1月21日 9:05」のような書き方だけ読む。読めない書き方が続いたら形を足す
@@ -431,11 +433,12 @@ function mailSlot(m) {
 // 会議の情報：自分で入れたもの → カレンダーのメモ → 同じ日時のメール、の順に使う
 function meetOf(e) {
   if (st.meet[e.id]) return {m:st.meet[e.id],from:""};
-  const note = parseMeeting(e.note || ""); if (note) return {m:note,from:"カレンダーのメモから"};
-  const mail = mails.find(m => e.mail ? m.id===e.mail : m.slot && sameSlot(m.slot,e)), p = mail && parseMeeting(mail.body);
+  const mail = mails.find(m => e.mail ? m.id===e.mail : m.slot && sameSlot(m.slot,e)), p = mail && parseMeeting(mail.body), note = parseMeeting(e.note || "");
+  // 同じ会議なら、IDとパスコードもあるメールのほうを使う
+  if (note && p?.url!==note.url) return {m:note,from:"カレンダーのメモから"};
   return {m:p || null,from:p ? "メールから" : "",mail};
 }
-const CAL_ERR = {401:"トークンが正しくないか、期限切れです。",403:"トークンの権限が足りません（Contents を Read-only にしてください）。",404:"データが見つかりません。トークンで calendar-data を選んだか確認してください。"};
+const CAL_ERR = {401:"トークンが正しくないか、期限切れです。",403:"トークンの権限が足りません（Contents を Read and write にしてください）。",404:"データが見つかりません。トークンで calendar-data を選んだか確認してください。"};
 // 失敗したときは前に読み込んだ予定を残し、理由の文を返す
 async function fetchCalendar(c) {
   try {
@@ -446,6 +449,47 @@ async function fetchCalendar(c) {
     cal = {...c,at:Date.now(),raw:d.events.filter(e => e && e.id && isDate(e.date)).map(e => ({id:String(e.id),date:e.date,endDate:str(e.endDate),start:str(e.start),end:str(e.end),title:str(e.title),memo:str(e.memo),color:str(e.color),cal:str(e.cal),repeat:e.repeat || null,exdates:Array.isArray(e.exdates) ? e.exdates : []}))};
     buildEvents(); return saveCal() ? "" : "読み込みましたが、この端末に保存できませんでした。";
   } catch { return "通信できませんでした。ネットワークを確認してください。"; }
+}
+// カレンダーのデータに予定を足した新しいデータを返す。もうある予定と、カレンダーで消した予定は足さない
+const toCal = (e,url) => ({id:e.id,date:e.date,start:e.start,end:e.end,title:e.title,memo:[url,"メールから自動で入れた予定"].filter(Boolean).join("\n"),color:"#8a63b8",group:"",category:"other",cal:e.type==="面接" ? "main" : "job",updatedAt:Date.now(),repeat:null,exdates:[],endDate:""});
+function addToCal(d,list) {
+  const gone = list.filter(e => d.tombstones?.[e.id]), rest = list.filter(e => !gone.includes(e) && !d.events.some(x => x.id===e.id));
+  return {gone,rest,data:{...d,savedAt:Date.now(),events:[...d.events,...rest]}};
+}
+const b64 = t => { let s = ""; for (const c of new TextEncoder().encode(t)) s += String.fromCharCode(c); return btoa(s); };
+const unb64 = t => new TextDecoder().decode(Uint8Array.from(atob(t.replace(/\s/g,"")),c => c.charCodeAt(0)));
+const calApi = (init = {}) => fetch(`https://api.github.com/repos/${encodeURIComponent(cal.owner)}/${encodeURIComponent(cal.repo)}/contents/data.json`,{cache:"no-store",...init,headers:{Authorization:`Bearer ${cal.token}`,Accept:"application/vnd.github+json"}});
+const NO_WRITE = "カレンダーに書き込めません。GitHubのトークンの Contents を Read and write に変えてください。";
+let pushing = false, pushErr = "";
+// メールで見つけた、これからの予定を自作カレンダーに入れる。test のときは書き込めるかだけを確かめる
+async function pushCalendar(test) {
+  const list = events.filter(e => e.mail && e.date>=T);
+  if (pushing || !cal.token || !cal.raw || !test && !list.length) return false;
+  pushing = true;
+  try {
+    for (let i = 0; i < 3; i++) {
+      const r = await calApi(); if (!r.ok) { pushErr = CAL_ERR[r.status] || `カレンダーを読み込めませんでした（${r.status}）。`; return false; }
+      const f = await r.json(); if (f.encoding!=="base64" || !f.content) { pushErr = "カレンダーのデータが大きすぎて、書き足せません。"; return false; }
+      const d = JSON.parse(unb64(f.content)); if (!Array.isArray(d.events)) { pushErr = "カレンダーのデータの形が違います。"; return false; }
+      if (test) {
+        // 版の番号を付けずに同じ中身を送る。書き込めるトークンなら422で断られ、データは変わらない
+        const w = await calApi({method:"PUT",body:JSON.stringify({message:"test",content:f.content.replace(/\s/g,"")})});
+        pushErr = [409,422].includes(w.status) ? "" : NO_WRITE; return !pushErr;
+      }
+      const {gone,rest,data} = addToCal(d,list.map(e => toCal(e,meetOf(e).m?.url)));
+      if (rest.length) {
+        const w = await calApi({method:"PUT",body:JSON.stringify({message:`sync ${new Date().toISOString()}`,content:b64(JSON.stringify(data,null,1)),sha:f.sha})});
+        if ([409,422].includes(w.status)) continue;
+        if (!w.ok) { pushErr = [401,403,404].includes(w.status) ? NO_WRITE : `カレンダーに入れられませんでした（${w.status}）。`; return false; }
+      }
+      // カレンダーで消した予定は、このアプリでも出さない
+      if (gone.length) { st.hide.push(...gone.map(e => e.id)); save(); }
+      pushErr = ""; cal.raw.push(...rest); saveCal();
+      if (rest.length<list.length) await fetchCalendar(cal); else buildEvents();
+      return true;
+    }
+    pushErr = "ほかの端末と同時に保存しています。次の読み込みで、もう一度入れます。"; return false;
+  } catch { pushErr = "カレンダーに入れるとき、通信できませんでした。"; return false; } finally { pushing = false; }
 }
 // ===== Gmailとの接続（gmail/gmail-read.gs を通す） =====
 const MAIL_KEY = "shukatsu-mail";
@@ -1271,7 +1315,7 @@ const calForm = el("form",{className:"box",onsubmit:async e => { e.preventDefaul
   el("label",{},"リポジトリ名",el("input",{name:"repo",value:cal.repo,required:true,autocomplete:"off"})),calErr,el("button",{className:"btn main",name:"go"},"つないで読み込む"));
 const mailErr = el("p",{className:"err",role:"alert"});
 const mailForm = el("form",{className:"box",onsubmit:async e => { e.preventDefault(); const f = e.target.elements, b = f.go; b.disabled = true; mailErr.textContent = "読み込んでいます…（10秒ほどかかることがあります）";
-    mailErr.textContent = await fetchMail({...gm,url:f.url.value.trim(),key:f.key.value.trim() || gm.key}); b.disabled = false; if (!mailErr.textContent) f.key.value = ""; render(); }},
+    mailErr.textContent = await fetchMail({...gm,url:f.url.value.trim(),key:f.key.value.trim() || gm.key}); b.disabled = false; if (!mailErr.textContent) { f.key.value = ""; await pushCalendar(); } render(); }},
   el("label",{},"ウェブアプリのURL",el("input",{name:"url",value:gm.url,required:true,inputMode:"url",autocomplete:"off",placeholder:"https://script.google.com/macros/s/…/exec"})),
   el("label",{},"合言葉",el("input",{name:"key",type:"password",autocomplete:"off"})),mailErr,el("button",{className:"btn main",name:"go"},"つないで読み込む"));
 // ===== スマホとパソコンで同じ内容にする。置き場はGmailとつないだスクリプトの中 =====
@@ -1403,8 +1447,8 @@ const details = {
   calendar() {
     const jobs = cal.raw ? cal.raw.filter(isJob).length : 0;
     return [el("h2",{},"カレンダーとの接続"),cal.raw ? el("p",{},`つながっています。最後に読み込んだのは ${new Date(cal.at).toLocaleString("ja-JP",{dateStyle:"short",timeStyle:"short"})}、就活 ${jobs}件・普段 ${cal.raw.length-jobs}件です。`) : el("p",{},"つなぐと、自作カレンダーの予定が出ます。"),
-      el("p",{className:"sub"},"読み取るだけで、カレンダーの予定は変えません。トークンはこのブラウザの中にだけ保存します。"),
-      calForm,!cal.token && moveLink(),cal.raw && el("div",{className:"btns"},btn("今すぐ読み込む",() => calForm.requestSubmit()),btn("接続をやめる",() => { if (!confirm("接続をやめて、トークンと読み込んだ予定をこの端末から消しますか？")) return; localStorage.removeItem(CAL_KEY); cal = {...cal,token:"",at:0,raw:null}; buildEvents(); render(); }))];
+      el("p",{className:"sub"},"メールで見つけた面接・説明会・適性検査を、カレンダーに自動で足します。今ある予定は変えません。トークンはこのブラウザの中にだけ保存します。"),pushErr && el("p",{className:"err",role:"alert"},pushErr),
+      calForm,!cal.token && moveLink(),cal.raw && el("div",{className:"btns"},btn("今すぐ読み込む",() => calForm.requestSubmit()),btn("書き込めるか確かめる",async e => { const b = e.currentTarget; b.disabled = true; const ok = await pushCalendar(true); if (ok) await pushCalendar(); render(); show(); if (ok) alert("書き込めます。メールで見つけた予定は、自動でカレンダーに入ります。"); }),btn("接続をやめる",() => { if (!confirm("接続をやめて、トークンと読み込んだ予定をこの端末から消しますか？")) return; localStorage.removeItem(CAL_KEY); cal = {...cal,token:"",at:0,raw:null}; buildEvents(); render(); }))];
   },
   addCompany() { const found = calCompanies(), put = cs => { cs.forEach(c => { st.stage[c] = 0; }); if (save()) { syncCompanies(); render(); } };
     return [el("h2",{},"企業を追加"),found.length>0 && el("div",{className:"box"},el("b",{},"カレンダーの予定にある企業"),el("div",{className:"btns"},found.map(c => btn("＋ "+c,() => put([c])))),el("div",{className:"btns"},btn(`${found.length}社をすべて追加`,() => put(found),"btn main")),el("p",{className:"sub"},"段階は「気になる」で入ります。")),companyForm]; },
@@ -1432,7 +1476,7 @@ const details = {
       m?.memo && el("div",{className:"box",style:"white-space:pre-wrap"},el("b",{},"メモ\n"),m.memo),
       e.note && el("div",{className:"box",style:"white-space:pre-wrap;overflow-wrap:anywhere"},el("b",{},"カレンダーのメモ\n"),e.note),
       (mail || other) && el("div",{},el("h3",{},"元のメール"),mailRow(mail || other)),
-      e.mail && el("div",{className:"box"},el("p",{className:"sub"},"メールの文から読み取った予定です。日時が合っているか、元のメールで確かめてください。自作カレンダーには入っていません。"),btn("この予定を出さない",() => { st.hide.push(id); if (save()) { buildEvents(); show(); render(); } })),
+      e.mail && el("div",{className:"box"},el("p",{className:"sub"},"メールの文から読み取った予定です。日時が合っているか、元のメールで確かめてください。"+(pushErr || "自作カレンダーには、次にメールを読み込んだときに入ります。")),btn("この予定を出さない",() => { st.hide.push(id); if (save()) { buildEvents(); show(); render(); } })),
       !found && el("div",{className:"btns"},btn(m ? "会議情報・リンクを編集" : "会議情報・リンクを追加",() => show("events",id,"edit")))];
   },
   mail(id,mode) {
@@ -1447,7 +1491,7 @@ const details = {
     const cat = el("select",{onchange:e => { m.cat = st.cats[id] = e.target.value; save(); render(); }},Object.entries(MAIL_CATS).map(([k,n]) => el("option",{value:k,selected:m.cat===k},n)));
     return [el("h2",{},m.subject),el("div",{className:"sub"},`${m.from}・${label(m.date)}`),el("div",{className:"btns"},el("a",{className:"btn",style:"text-decoration:none",href:gmailUrl(m),target:"_blank",rel:"noopener noreferrer"},"Gmailで開く"),m.cat==="reply" && btn("もう返信した",() => markReplied(id)),m.cat==="trash" ? btn("元に戻す",() => untrash(m)) : btn("消す",() => trashMail(m))),
       el("div",{className:"box",style:"white-space:pre-wrap;overflow-wrap:anywhere"},...linkify(m.body || "（本文なし）")),fileBox(m.files),m.count>1 && pastMail(m),
-      ...events.filter(e => m.slot && sameSlot(e,m.slot)).slice(0,1).map(e => el("div",{className:"box"},el("b",{},`${label(e.date)} ${e.start}${e.end ? "–"+e.end : ""} ${full(e)}`),el("div",{className:"btns"},btn("予定を開く",() => go("events","events",e.id))))),el("label",{},"分類",cat),
+      ...events.filter(e => m.slot && isSlot(e,m.slot)).slice(0,1).map(e => el("div",{className:"box"},el("b",{},`${label(e.date)} ${e.start}${e.end ? "–"+e.end : ""} ${full(e)}`),el("div",{className:"btns"},btn("予定を開く",() => go("events","events",e.id))))),el("label",{},"分類",cat),
       claudeDrafts().filter(d => d.thread===m.thread).map(claudeBox),!written && !["reply","all"].includes(mode) ? el("div",{className:"btns"},btn("返信",() => write("reply"),"btn main"),others.length>0 && btn("全員に返信",() => write("all"))) : [el("h3",{},written ? "自分の下書き" : mode==="all" ? "全員に返信" : "返信"),
       /no-?reply|do-?not-?reply/i.test(base.to) && el("p",{className:"err"},"宛先が返信を受け取らないアドレスのようです。本文にある問い合わせ先を確認してください。"),compose(m.thread,base)]].flat();
   },
@@ -1605,6 +1649,10 @@ const was = gm; gm = {...gm,me:"me.job@gmail.com"}; const ra = (subject,body,nam
     [events,mails,st.tasks,st.stage,st.iv,st.wait] = keep; }
   console.assert(toClaude(new URL("https://claude.ai/new"),"Windows Edg/1")==="claude://claude.ai/new" && !toClaude(new URL("https://claude.ai/duet"),"Windows Edg/1") && !toClaude(new URL("https://a.jp/new"),"Windows Edg/1") && !toClaude(new URL("https://claude.ai/new"),"iPhone"),"Claudeアプリで開くか");
   console.assert(toEdge("Windows NT 10.0 Chrome/140 Safari/537.36") && !toEdge("Windows NT 10.0 Chrome/140 Edg/140.0") && !toEdge("Windows NT 10.0 Claude/20 Chrome/156") && !toEdge("iPhone") && !toEdge("Android Chrome/140"),"Edgeで開くか");
+  { const ev = id => ({id,date:"2027-01-21"}), d = {version:2,rules:{a:1},events:[ev("a")],tombstones:{c:1}}, x = addToCal(d,[ev("a"),ev("b"),ev("c")]);
+    console.assert(x.rest.map(e => e.id).join()==="b" && x.gone.map(e => e.id).join()==="c" && x.data.events.length===2 && x.data.rules===d.rules && x.data.tombstones===d.tombstones && d.events.length===1,"カレンダーに足す予定");
+    console.assert(unb64(b64("面接〜😀"))==="面接〜😀","日本語の保存");
+    const g = {date:"2027-01-21",start:"15:00"}; console.assert(!isSlot({...g,type:DAILY,title:"ゼミ"},g) && isSlot({...g,type:DAILY,title:"A社 面接"},g) && isSlot({...g,type:"その他",title:"A社"},g),"同じ時刻の別の予定"); }
   const pl = h => plainOf(cleanHtml(h));
   console.assert(pl('a<div><br></div><div>b</div>')==="a\n\nb" && pl('<div>a<br>b</div><ul><li>c</li></ul><ol><li>d</li><li><a href="https://a.jp/">e</a></li></ol>')==="a\nb\n・c\n1. d\n2. e (https://a.jp/)","飾りのない文");
   const ch = (h,o) => el("div",{},cleanHtml(h,o)).innerHTML;
@@ -1617,7 +1665,8 @@ async function refresh() {
   if (cal.token && old(cal)) jobs.push(fetchCalendar(cal).then(e => { calErr.textContent = e; return e; }));
   if (gm.key && old(gm)) jobs.push(fetchMail(gm).then(e => { mailErr.textContent = e; return e; }));
   // 文字を入力している間は描き直さない
-  if ((await Promise.all(jobs)).includes("") && !typing()) render();
+  const done = (await Promise.all(jobs)).includes("");
+  if (await pushCalendar() | done && !typing()) render();
 }
 addEventListener("visibilitychange",refresh); refresh();
 </script>
