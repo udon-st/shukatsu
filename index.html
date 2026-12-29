@@ -593,13 +593,20 @@ function parseMeeting(text) {
 // Windowsでほかのブラウザから使っているときは、ウェブのリンクをMicrosoft Edgeで開く。スマホとEdgeの中では、いつもどおり開く
 // Claudeアプリの中のブラウザは、Edgeを呼び出せない
 const toEdge = ua => /Windows/.test(ua) && !/Edg\/|Claude\//.test(ua);
-function openEdge(u) { location.href = "microsoft-edge:"+u.href; }
+// Claudeのチャットは、パソコンではClaudeアプリで開く（アプリが受け取れるのは new・chat・project だけ）
+// Gmailのリンクはそのまま渡す。Edgeに入れたGmailアプリがあれば、Edgeがそちらで開く
+const toClaude = (u,ua) => /Windows/.test(ua) && !/Claude\//.test(ua) && u.hostname==="claude.ai" && /^\/(new|chat\/[\w-]+|project\/[\w-]+)\/?$/.test(u.pathname) ? "claude://claude.ai"+u.pathname : "";
+function launch(to) { location.href = to; }
+// ブラウザに任せるときは false を返す
+function hand(u,web) {
+  const ua = navigator.userAgent, app = !web && toClaude(u,ua), to = app || (toEdge(ua) ? "microsoft-edge:"+u.href : "");
+  if (to) launch(to); return !!to;
+}
 document.addEventListener("click",e => {
   const a = e.target.closest?.('a[target="_blank"]'), u = a && !a.isContentEditable && safeUrl(a.href);
-  if (!u || !toEdge(navigator.userAgent) || e.ctrlKey || e.metaKey || e.shiftKey) return;
-  e.preventDefault(); e.stopPropagation(); openEdge(u);
+  if (u && !e.ctrlKey && !e.metaKey && !e.shiftKey && hand(u,a.hasAttribute("data-web"))) { e.preventDefault(); e.stopPropagation(); }
 },true);
-function openWeb(href) { const u = safeUrl(href); if (!u) return; if (toEdge(navigator.userAgent)) openEdge(u); else open(u.href,"_blank","noopener"); }
+function openWeb(href) { const u = safeUrl(href); if (u && !hand(u)) open(u.href,"_blank","noopener"); }
 async function copy(text,b) { try { await navigator.clipboard.writeText(text); b.textContent = "コピー済み"; } catch { b.textContent = "コピーできません"; } }
 
 const route = () => { const [view,kind,id,mode] = location.hash.slice(1).split("/").map(decodeURIComponent); return {view:TABS.some(t => t[0]===view) ? view : "home",kind,id,mode}; };
@@ -1142,7 +1149,7 @@ function drawChat() {
   const say = (cls,who,text) => el("div",{className:"msg "+cls},el("span",{className:"sr"},who),el("div",{className:"bubble"},linkify(text)));
   const tips = ["今週やることを整理して","要返信のメールの返信文を考えて","締切が近い企業を教えて"];
   chatLog.replaceChildren(...[!gm.chat && el("div",{className:"box",style:"margin:0"},el("b",{},copied ? "コピーしました" : "いつものClaudeで聞きます"),
-      el("p",{role:"status"},copied ? "開いたClaudeの入力欄に貼り付けて、送ってください。" : "質問を書いて押すと、企業・予定・タスク・メールの内容と一緒にコピーして、Claudeを開きます。貼り付けて送ってください。"),copied && el("a",{className:"link",href:CLAUDE_NEW,target:"_blank",rel:"noopener noreferrer"},"Claudeが開かないときはこちら")),
+      el("p",{role:"status"},copied ? "開いたClaudeの入力欄に貼り付けて、送ってください。" : "質問を書いて押すと、企業・予定・タスク・メールの内容と一緒にコピーして、Claudeを開きます。貼り付けて送ってください。"),copied && el("a",{className:"link",href:CLAUDE_NEW,"data-web":"",target:"_blank",rel:"noopener noreferrer"},"アプリが開かないときはブラウザで")),
     !st.chat.length && !asking && el("div",{},gm.chat && el("p",{className:"sub"},"企業・予定・タスク・メールの内容を見て答えます。予定の変更やメールの送信はしません。"),el("div",{className:"btns"},tips.map(t => btn(t,() => { chatForm.elements.q.value = t; askClaude(); })))),
     ...[...st.chat].sort((a,b) => a.t-b.t).flatMap(x => [say("me","自分",x.q),say("ai","Claude",x.a)]),
     ...(asking ? [say("me","自分",asking),el("p",{className:"sub",role:"status"},"Claudeが考えています…")] : []),
@@ -1596,6 +1603,7 @@ const was = gm; gm = {...gm,me:"me.job@gmail.com"}; const ra = (subject,body,nam
     const was = turnOf("B").who; st.tasks = [{id:"1",company:"B",title:"ESを出す",due:add(T,3),done:false}]; const now = turnOf("B").who; st.tasks[0].title += "（見込み）";
     console.assert(was==="them" && now==="me" && turnOf("B").who==="them" && turnOf("C").who==="","どちら待ちか");
     [events,mails,st.tasks,st.stage,st.iv,st.wait] = keep; }
+  console.assert(toClaude(new URL("https://claude.ai/new"),"Windows Edg/1")==="claude://claude.ai/new" && !toClaude(new URL("https://claude.ai/duet"),"Windows Edg/1") && !toClaude(new URL("https://a.jp/new"),"Windows Edg/1") && !toClaude(new URL("https://claude.ai/new"),"iPhone"),"Claudeアプリで開くか");
   console.assert(toEdge("Windows NT 10.0 Chrome/140 Safari/537.36") && !toEdge("Windows NT 10.0 Chrome/140 Edg/140.0") && !toEdge("Windows NT 10.0 Claude/20 Chrome/156") && !toEdge("iPhone") && !toEdge("Android Chrome/140"),"Edgeで開くか");
   const pl = h => plainOf(cleanHtml(h));
   console.assert(pl('a<div><br></div><div>b</div>')==="a\n\nb" && pl('<div>a<br>b</div><ul><li>c</li></ul><ol><li>d</li><li><a href="https://a.jp/">e</a></li></ol>')==="a\nb\n・c\n1. d\n2. e (https://a.jp/)","飾りのない文");
