@@ -477,6 +477,7 @@ function sideView(view) {
       return cs.length ? [el("h3",{},s),el("div",{className:"stage"},cs.map(company))] : []; }),el("button",{type:"button",className:"edit",onclick:() => openAddCompany(false)},"＋ 企業を追加")),
     sec("対策企業",...companies(true).map(company),el("button",{type:"button",className:"edit",onclick:() => openAddCompany(true)},"＋ 対策企業を追加")),
     el("section",{className:"pc","aria-label":"就活サイト"},el("h2",{},"就活サイト"),st.sites.map(siteLink),el("button",{type:"button",className:"edit",onclick:() => show("sites","all")},"＋ 追加・編集")),
+    el("button",{type:"button",className:"edit",onclick:() => { ui.side = false; show("move","all"); render(); }},"ほかの端末へ移す"),
     view==="home" && el("button",{type:"button",className:"edit pc",onclick:() => { ui.edit = !ui.edit; render(); }},ui.edit ? "編集を終える" : "ホームを編集")].filter(Boolean);
 }
 function headView(view) {
@@ -694,19 +695,53 @@ const mailForm = el("form",{className:"box",onsubmit:async e => { e.preventDefau
     mailErr.textContent = await fetchMail({...gm,url:f.url.value.trim(),key:f.key.value.trim() || gm.key}); b.disabled = false; if (!mailErr.textContent) f.key.value = ""; render(); }},
   el("label",{},"ウェブアプリのURL",el("input",{name:"url",value:gm.url,required:true,inputMode:"url",autocomplete:"off",placeholder:"https://script.google.com/macros/s/…/exec"})),
   el("label",{},"合言葉",el("input",{name:"key",type:"password",autocomplete:"off"})),mailErr,el("button",{className:"btn main",name:"go"},"つないで読み込む"));
+// ===== ほかの端末へ移す（読み込んだ予定とメールは入れず、移した先で読み直す） =====
+const packMove = () => { const bare = ({raw,at,...x}) => x; return JSON.stringify({app:KEY,v:1,st,cal:bare(cal),gm:bare(gm)}); };
+// ファイルは信用せず、知っている項目のうち形の合うものだけを取り出す。違うファイルなら null
+function readMove(text) {
+  const obj = x => !!x && typeof x==="object" && !Array.isArray(x), like = (a,b) => Array.isArray(a) ? Array.isArray(b) : obj(a) ? obj(b) : typeof a===typeof b;
+  const pick = (base,from) => Object.fromEntries(Object.keys(base).filter(k => Object.hasOwn(from,k) && like(base[k],from[k])).map(k => [k,from[k]]));
+  let d; try { d = JSON.parse(text); } catch { return null; }
+  if (!obj(d) || d.app!==KEY || d.v!==1 || ![d.st,d.cal,d.gm].every(obj)) return null;
+  return {[KEY]:pick(seed,d.st),[CAL_KEY]:pick({owner:"",repo:"",token:"",daily:true},d.cal),[MAIL_KEY]:pick({url:"",key:"",me:""},d.gm)};
+}
+const moveErr = el("p",{className:"err",role:"alert"});
+async function loadMove(input) {
+  const f = input.files[0]; if (!f) return;
+  const d = f.size < 5e6 ? readMove(await f.text().catch(() => "")) : null; input.value = "";
+  if (!d) { moveErr.textContent = "就活アプリから書き出したファイルではありません。"; return; }
+  if ((Object.keys(st.stage).length || st.tasks.length || cal.token || gm.key) && !confirm("この端末の企業・タスク・接続を、ファイルの内容に置きかえますか？今の内容は消えます。")) return;
+  const before = Object.keys(d).map(k => [k,localStorage.getItem(k)]);
+  try { for (const [k,v] of Object.entries(d)) localStorage.setItem(k,JSON.stringify(v)); }
+  catch { for (const [k,v] of before) v===null ? localStorage.removeItem(k) : localStorage.setItem(k,v); moveErr.textContent = "この端末に保存できませんでした。"; return; }
+  history.replaceState(null,"","#home"); location.reload();
+}
+function saveMove() {
+  const a = el("a",{href:URL.createObjectURL(new Blob([packMove()],{type:"application/json"})),download:"shukatsu-hikkoshi.json"});
+  a.click(); setTimeout(() => URL.revokeObjectURL(a.href),6e4);
+}
+const moveLink = () => el("div",{className:"btns"},btn("ほかの端末のファイルから入れる",() => show("move","all")));
 const details = {
+  move() {
+    const has = [cal.token && "カレンダーの接続",gm.key && "Gmailの接続",`企業${Object.keys(st.stage).length}社`,`タスク${st.tasks.length}件`].filter(Boolean).join("、");
+    moveErr.textContent = "";
+    return [el("h2",{},"ほかの端末へ移す"),el("p",{},"接続・企業・タスク・画面の並びを、1つのファイルで移します。URLや合言葉を打つ必要はありません。"),
+      el("div",{className:"box"},el("b",{},"1. 今の端末で書き出す"),el("p",{className:"sub"},`入るもの：${has}`),btn("ファイルに書き出す",saveMove,"btn main")),
+      el("div",{className:"box"},el("b",{},"2. 新しい端末で読み込む"),el("label",{},"書き出したファイル",el("input",{type:"file",accept:".json,application/json",onchange:e => loadMove(e.target)})),moveErr),
+      el("p",{className:"sub"},"ファイルにはトークンと合言葉が入っています。人に渡さず、移し終わったら消してください。移したあとの変更は、ほかの端末には伝わりません。")];
+  },
   calendar() {
     const jobs = cal.raw ? cal.raw.filter(isJob).length : 0;
-    return [el("h2",{},"カレンダーとの接続"),cal.raw ? el("p",{},`つながっています。最後に読み込んだのは ${new Date(cal.at).toLocaleString("ja-JP",{dateStyle:"short",timeStyle:"short"})}、就活 ${jobs}件・普段 ${cal.raw.length-jobs}件です。`) : el("p",{},"今の予定は見本です。つなぐと、自作カレンダーの予定に入れ替わります。"),
+    return [el("h2",{},"カレンダーとの接続"),cal.raw ? el("p",{},`つながっています。最後に読み込んだのは ${new Date(cal.at).toLocaleString("ja-JP",{dateStyle:"short",timeStyle:"short"})}、就活 ${jobs}件・普段 ${cal.raw.length-jobs}件です。`) : el("p",{},"つなぐと、自作カレンダーの予定が出ます。"),
       el("p",{className:"sub"},"読み取るだけで、カレンダーの予定は変えません。トークンはこのブラウザの中にだけ保存します。"),
-      calForm,cal.raw && el("div",{className:"btns"},btn("今すぐ読み込む",() => calForm.requestSubmit()),btn("接続をやめる",() => { if (!confirm("接続をやめて、トークンと読み込んだ予定をこの端末から消しますか？")) return; localStorage.removeItem(CAL_KEY); cal = {...cal,token:"",at:0,raw:null}; buildEvents(); render(); }))];
+      calForm,!cal.token && moveLink(),cal.raw && el("div",{className:"btns"},btn("今すぐ読み込む",() => calForm.requestSubmit()),btn("接続をやめる",() => { if (!confirm("接続をやめて、トークンと読み込んだ予定をこの端末から消しますか？")) return; localStorage.removeItem(CAL_KEY); cal = {...cal,token:"",at:0,raw:null}; buildEvents(); render(); }))];
   },
   addCompany() { const found = calCompanies(), put = cs => { cs.forEach(c => { st.stage[c] = 0; }); if (save()) { syncCompanies(); render(); } };
     return [el("h2",{},"企業を追加"),found.length>0 && el("div",{className:"box"},el("b",{},"カレンダーの予定にある企業"),el("div",{className:"btns"},found.map(c => btn("＋ "+c,() => put([c])))),el("div",{className:"btns"},btn(`${found.length}社をすべて追加`,() => put(found),"btn main")),el("p",{className:"sub"},"段階は「気になる」で入ります。")),companyForm]; },
   gmail() {
     return [el("h2",{},"Gmailとの接続"),el("p",{},gm.raw ? `つながっています（${gm.me}）。最後に読み込んだのは ${new Date(gm.at).toLocaleString("ja-JP",{dateStyle:"short",timeStyle:"short"})}、${mails.length}件です。` : "Google Apps Script のURLと合言葉を入れてください。"),
       el("p",{className:"sub"},"読むだけで、送信・削除・既読への変更はしません。合言葉とメールはこのブラウザの中に保存します。"),
-      mailForm,gm.raw && el("div",{className:"btns"},btn("今すぐ読み込む",() => mailForm.requestSubmit()),btn("接続をやめる",() => { if (!confirm("接続をやめて、合言葉と読み込んだメールをこの端末から消しますか？")) return; localStorage.removeItem(MAIL_KEY); gm = {url:"",key:"",at:0,me:"",raw:null}; mailForm.elements.url.value = ""; buildMails(); render(); }))];
+      mailForm,!gm.key && moveLink(),gm.raw && el("div",{className:"btns"},btn("今すぐ読み込む",() => mailForm.requestSubmit()),btn("接続をやめる",() => { if (!confirm("接続をやめて、合言葉と読み込んだメールをこの端末から消しますか？")) return; localStorage.removeItem(MAIL_KEY); gm = {url:"",key:"",at:0,me:"",raw:null}; mailForm.elements.url.value = ""; buildMails(); render(); }))];
   },
   sites() {
     const rest = SITES.filter(([,u]) => !st.sites.some(x => x.url===u));
@@ -819,7 +854,10 @@ document.getElementById("shade").onclick = () => { ui.side = false; render(); };
 buildEvents(); buildMails();
 { const e = {date:"2026-01-31",repeat:{freq:"monthly",interval:1,endType:"count",count:2}};
   console.assert(occurrenceIndex(e,"2026-03-31")===1 && occurrenceIndex(e,"2026-05-31")===-1,"毎月31日の繰り返し");
-  console.assert(guessType("X社 ES締切")==="ES" && guessType("TEST")==="その他" && guessType("SPI受検")==="適性検査","種類の見分け"); }
+  console.assert(guessType("X社 ES締切")==="ES" && guessType("TEST")==="その他" && guessType("SPI受検")==="適性検査","種類の見分け");
+  const m = readMove(packMove());
+  console.assert(m && JSON.stringify(m[KEY].stage)===JSON.stringify(st.stage) && m[CAL_KEY].token===cal.token && m[MAIL_KEY].key===gm.key && !("raw" in m[MAIL_KEY]),"移すファイルの往復");
+  console.assert(readMove("{}")===null && readMove("x")===null && !("tasks" in readMove('{"app":"shukatsu","v":1,"st":{"tasks":{}},"cal":{},"gm":{}}')[KEY]),"形の違うファイルを入れない"); }
 render();
 async function refresh() {
   if (document.hidden) return;
