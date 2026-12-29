@@ -126,6 +126,7 @@ input.ring[type=checkbox]{appearance:none;width:22px;height:22px;border:2px soli
 .g{flex:1;min-width:0;overflow-wrap:anywhere}
 .cut{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .sub{color:var(--text-muted);font-size:12px}
+.note{border-bottom:1px solid var(--border)}.note summary{padding:10px 0;font-size:14px}.note ul{margin:0 0 12px;padding-left:18px}.note li{margin:5px 0;font-size:14px;line-height:1.6;overflow-wrap:anywhere}
 .row{display:flex;gap:10px;align-items:center;width:100%;min-height:42px;padding:7px 16px;border-bottom:1px solid var(--border)}
 button.row:hover,.card:hover{background:var(--surface)}
 .row.sel,.card.sel{background:var(--accent-soft)}
@@ -288,7 +289,7 @@ const holidayName = (date) => holidaysOf(Number(date.slice(0, 4)))[date] || "";
 let events = [], mails = [];
 const seed = {
   meet:{},tasks:[],stage:{},practice:[],
-  drafts:{},cats:{},side:216,read:[],star:[],sites:[{name:"career-tetsujin",url:"https://career-tetsujin.jp/"},{name:"Goodfind",url:"https://www.goodfind.jp/"}],home:[["week",1],["claude",1],["mail",1],["tasks",1],["sites",2]]};
+  drafts:{},notes:{},cats:{},side:216,read:[],star:[],sites:[{name:"career-tetsujin",url:"https://career-tetsujin.jp/"},{name:"Goodfind",url:"https://www.goodfind.jp/"}],home:[["week",1],["claude",1],["mail",1],["tasks",1],["sites",2]]};
 let old;
 try { old = JSON.parse(localStorage.getItem(KEY)) || {}; } catch { old = {}; }
 const st = {...structuredClone(seed),...old};
@@ -705,11 +706,29 @@ function readMove(text) {
   if (!obj(d) || d.app!==KEY || d.v!==1 || ![d.st,d.cal,d.gm].every(obj)) return null;
   return {[KEY]:pick(seed,d.st),[CAL_KEY]:pick({owner:"",repo:"",token:"",daily:true},d.cal),[MAIL_KEY]:pick({url:"",key:"",me:""},d.gm)};
 }
+// ===== 企業研究（「# 企業名」「## 見出し」「- 項目」の形の文字ファイルから入れる） =====
+function readNotes(text) {
+  const t = text.replace(/^\uFEFF/,"").replace(/\r\n?/g,"\n"); if (!t.startsWith("就活アプリ 企業研究")) return null;
+  const list = t.split(/^# /m).slice(1).map(x => { const [name,...rest] = x.split("\n"); return [name.trim(),rest.join("\n").trim()]; }).filter(([n,b]) => n && b);
+  return list.length ? Object.fromEntries(list) : null;
+}
+const linkify = s => s.split(/(https?:\/\/[^\s（）、。]+)/).map((x,i) => { const u = i%2 && safeUrl(x); return u ? el("a",{className:"link",href:u.href,target:"_blank",rel:"noopener noreferrer"},x) : x; });
+function noteView(c) {
+  const t = Object.hasOwn(st.notes,c) && typeof st.notes[c]==="string" ? st.notes[c] : "";
+  if (!t) return [el("p",{className:"sub"},"まだ入っていません。"),btn("企業研究のファイルから入れる",() => show("move","all"))];
+  return t.split(/^## /m).filter(x => x.trim()).map((x,i) => { const [head,...rest] = x.split("\n");
+    return el("details",{className:"note",open:!i},el("summary",{},head),el("ul",{},rest.filter(l => l.trim()).map(l => { const s = l.replace(/^- /,""), m = s.match(/^([^：]{1,40})：(?!\/\/)(.+)$/); return el("li",{},m ? [el("b",{},m[1]+"："),...linkify(m[2])] : linkify(s)); }))); });
+}
 const moveErr = el("p",{className:"err",role:"alert"});
 async function loadMove(input) {
   const f = input.files[0]; if (!f) return;
-  const d = f.size < 5e6 ? readMove(await f.text().catch(() => "")) : null; input.value = "";
-  if (!d) { moveErr.textContent = "就活アプリから書き出したファイルではありません。"; return; }
+  const text = f.size < 5e6 ? await f.text().catch(() => "") : "", notes = readNotes(text), d = readMove(text); input.value = "";
+  if (notes) {
+    const old = st.notes; st.notes = {...old,...notes}; if (!save()) { st.notes = old; return; }
+    const out = Object.keys(notes).filter(c => !Object.hasOwn(st.stage,c)); render();
+    moveErr.textContent = `${Object.keys(notes).length}社の企業研究を入れました。${out.length ? `${out.join("、")}は、企業に追加すると出ます。` : ""}`; return;
+  }
+  if (!d) { moveErr.textContent = "就活アプリで使えるファイルではありません。"; return; }
   if ((Object.keys(st.stage).length || st.tasks.length || cal.token || gm.key) && !confirm("この端末の企業・タスク・接続を、ファイルの内容に置きかえますか？今の内容は消えます。")) return;
   const before = Object.keys(d).map(k => [k,localStorage.getItem(k)]);
   try { for (const [k,v] of Object.entries(d)) localStorage.setItem(k,JSON.stringify(v)); }
@@ -725,9 +744,10 @@ const details = {
   move() {
     const has = [cal.token && "カレンダーの接続",gm.key && "Gmailの接続",`企業${Object.keys(st.stage).length}社`,`タスク${st.tasks.length}件`].filter(Boolean).join("、");
     moveErr.textContent = "";
-    return [el("h2",{},"ほかの端末へ移す"),el("p",{},"接続・企業・タスク・画面の並びを、1つのファイルで移します。URLや合言葉を打つ必要はありません。"),
+    return [el("h2",{},"ほかの端末へ移す"),el("p",{},"接続・企業・企業研究・タスク・画面の並びを、1つのファイルで移します。URLや合言葉を打つ必要はありません。"),
       el("div",{className:"box"},el("b",{},"1. 今の端末で書き出す"),el("p",{className:"sub"},`入るもの：${has}`),btn("ファイルに書き出す",saveMove,"btn main")),
-      el("div",{className:"box"},el("b",{},"2. 新しい端末で読み込む"),el("label",{},"書き出したファイル",el("input",{type:"file",accept:".json,application/json",onchange:e => loadMove(e.target)})),moveErr),
+      el("div",{className:"box"},el("b",{},"2. 新しい端末で読み込む"),el("label",{},"書き出したファイル",el("input",{type:"file",accept:".json,application/json",onchange:e => loadMove(e.target)}))),
+      el("div",{className:"box"},el("b",{},"企業研究を入れる"),el("p",{className:"sub"},"Claudeがまとめたファイルを選ぶと、各企業のページに出ます。ほかの内容は変わりません。"),el("label",{},"企業研究のファイル",el("input",{type:"file",accept:".txt,text/plain",onchange:e => loadMove(e.target)}))),moveErr,
       el("p",{className:"sub"},"ファイルにはトークンと合言葉が入っています。人に渡さず、移し終わったら消してください。移したあとの変更は、ほかの端末には伝わりません。")];
   },
   calendar() {
@@ -778,7 +798,7 @@ const details = {
     const ev = events.filter(e => e.company===c), ms = mails.filter(m => m.company===c), ts = st.tasks.filter(t => t.company===c);
     const sel = el("select",{onchange:e => { st.stage[c] = Number(e.target.value); save(); render(); }},STAGES.map((s,i) => el("option",{value:String(i),selected:st.stage[c]===i},s)));
     const check = el("input",{type:"checkbox",checked:isPractice(c),onchange:e => { st.practice = e.target.checked ? [...st.practice,c] : st.practice.filter(x => x!==c); save(); render(); }});
-    return [el("h2",{},c," ",isPractice(c) && tag("対策企業")),el("label",{},"選考の段階",sel),el("label",{className:"check"},check,"対策企業（面接・GDの練習用）にする"),el("h3",{},"予定"),ev.map(e => eventRow(e)),el("h3",{},"メール"),ms.map(m => mailRow(m)),el("h3",{},"タスク"),ts.map(taskRow),
+    return [el("h2",{},c," ",isPractice(c) && tag("対策企業")),el("label",{},"選考の段階",sel),el("label",{className:"check"},check,"対策企業（面接・GDの練習用）にする"),el("h3",{},"企業研究"),...noteView(c),el("h3",{},"予定"),ev.map(e => eventRow(e)),el("h3",{},"メール"),ms.map(m => mailRow(m)),el("h3",{},"タスク"),ts.map(taskRow),
       el("div",{className:"btns"},btn("一覧から外す",() => { if (!confirm(`${c}を企業の一覧から外しますか？予定・メール・タスクは残ります。`)) return; delete st.stage[c]; st.practice = st.practice.filter(x => x!==c); if (ui.company===c) ui.company = ""; save(); syncCompanies(); show(); }))];
   }
 };
@@ -826,8 +846,9 @@ function render() {
   // 編集中にほかの欄を操作しても、入力途中の文字を消さない
   if (mode==="edit" && editing===location.hash) return;
   editing = mode==="edit" ? location.hash : "";
-  document.getElementById("detail").replaceChildren(...(body ? [btn("‹ 閉じる",() => show(),"btn back"),...body.flat().filter(Boolean)] : []));
-  document.getElementById("detail").scrollTop = 0;
+  const box = $("detail"), same = box.dataset.at===location.hash, pos = same ? box.scrollTop : 0, opened = same ? [...box.querySelectorAll("details.note")].map(x => x.open) : [];
+  box.replaceChildren(...(body ? [btn("‹ 閉じる",() => show(),"btn back"),...body.flat().filter(Boolean)] : []));
+  box.dataset.at = location.hash; box.querySelectorAll("details.note").forEach((x,i) => { if (i in opened) x.open = opened[i]; }); box.scrollTop = pos;
 }
 addEventListener("keydown",e => { if (e.key!=="Escape") return; if (ui.side) { ui.side = false; render(); } else if (route().id) show(); });
 addEventListener("hashchange",render);
@@ -857,7 +878,9 @@ buildEvents(); buildMails();
   console.assert(guessType("X社 ES締切")==="ES" && guessType("TEST")==="その他" && guessType("SPI受検")==="適性検査","種類の見分け");
   const m = readMove(packMove());
   console.assert(m && JSON.stringify(m[KEY].stage)===JSON.stringify(st.stage) && m[CAL_KEY].token===cal.token && m[MAIL_KEY].key===gm.key && !("raw" in m[MAIL_KEY]),"移すファイルの往復");
-  console.assert(readMove("{}")===null && readMove("x")===null && !("tasks" in readMove('{"app":"shukatsu","v":1,"st":{"tasks":{}},"cal":{},"gm":{}}')[KEY]),"形の違うファイルを入れない"); }
+  console.assert(readMove("{}")===null && readMove("x")===null && !("tasks" in readMove('{"app":"shukatsu","v":1,"st":{"tasks":{}},"cal":{},"gm":{}}')[KEY]),"形の違うファイルを入れない");
+  const n = readNotes("就活アプリ 企業研究 v1\r\n\r\n# A社\r\n## 数字\r\n- 年収：1\r\n# B社\r\n## 採用\r\n- x");
+  console.assert(n && Object.keys(n).join()==="A社,B社" && n["A社"]==="## 数字\n- 年収：1" && readNotes("# A社\n- x")===null,"企業研究の読み取り"); }
 render();
 async function refresh() {
   if (document.hidden) return;
