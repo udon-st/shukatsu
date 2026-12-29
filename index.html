@@ -232,7 +232,7 @@ const DAILY = "普段";
 const TYPES = ["面接","ES","説明会","適性検査","その他"];
 const STAGES = ["気になる","ES・適性検査","面談・面接","結果待ち"];
 const WD = "日月火水木金土";
-const MAIL_CATS = {reply:"要返信",wait:"返信待ち",date:"日程・締切",info:"お知らせ",done:"完了",other:"就活以外",bounce:"届かなかった"};
+const MAIL_CATS = {reply:"要返信",wait:"返信待ち",date:"日程・締切",info:"お知らせ",done:"完了",other:"就活以外",bounce:"届かなかった",trash:"ゴミ箱"};
 const DRAFT_CATS = {dclaude:"Claudeの下書き",dme:"自分の下書き"};
 const pad = n => String(n).padStart(2,"0");
 const ymd = d => `${d.getFullYear()}-${pad(d.getMonth()+1)}-${pad(d.getDate())}`;
@@ -563,7 +563,7 @@ const mailRow = (m,sel) => { const star = st.star.includes(m.id), unread = isUnr
     el("button",{type:"button",className:"mopen",onclick:() => { if (unread) { st.read.push(m.id); save(); } show("mail",m.id); }},
       el("span",{className:"from cut"},m.from,unread && el("span",{className:"sr"},"（未読）")),el("span",{className:"g cut"},el("span",{className:"subj"},m.subject),el("span",{className:"snip"}," - "+m.body.replace(/\[([^\[\]\n]+)\]\(https?:[^\s()]+\)/g,"$1").replace(/\s+/g," "))),tag(MAIL_CATS[m.cat],m.cat==="bounce" ? "r" : m.cat==="reply" ? "a" : "n"),el("span",{className:"sub date"},m.date===T ? "今日" : label(m.date)))); };
 // 就活と関係のないメールは「就活以外」を選んだときだけ出す
-const inbox = () => mails.filter(m => match(m) && (m.cat!=="other" || ui.cat==="other"));
+const inbox = () => mails.filter(m => match(m) && (!["other","trash"].includes(m.cat) || ui.cat===m.cat));
 // 1回だけ作って使い回す。検索では一覧だけ描き直す（日本語の変換を途中で切らないため）
 const mailList = el("div");
 function fillMail(id) {
@@ -726,6 +726,10 @@ const lists = {
 };
 
 // Claude からの声かけ。返信していないメールと Claude が足したタスクから文を作る
+// このアプリの中だけで消す。idは最後の1通なので、同じやり取りに新しいメールが来ればまた出る
+// shortcut: Gmailのゴミ箱には移さない。移すには gmail.modify の許可が要る
+function trashMail(m) { m.cat = st.cats[m.id] = "trash"; save(); show(); render(); }
+function untrash(m) { delete st.cats[m.id]; save(); buildMails(); render(); }
 function markReplied(id) { mails.find(m => m.id===id).cat = st.cats[id] = "wait"; save(); render(); }
 function nudges() {
   return [...mails.filter(m => m.cat==="bounce").map(m => ({text:"届かなかったメールがあります。",sub:"宛先を確認して、送り直してください。",open:() => show("mail",m.id),act:[btn("内容を見る",() => show("mail",m.id),"btn main"),btn("確認した",() => { m.cat = st.cats[m.id] = "done"; save(); render(); })]})),
@@ -1005,7 +1009,7 @@ const details = {
     // 別のアドレスに来たメールへの返信は、就活用のアドレスを毎回Bccに入れる
     if (m.via && !base.bcc && !mine) base.bcc = gm.me;
     const cat = el("select",{onchange:e => { m.cat = st.cats[id] = e.target.value; save(); render(); }},Object.entries(MAIL_CATS).map(([k,n]) => el("option",{value:k,selected:m.cat===k},n)));
-    return [el("h2",{},m.subject),el("div",{className:"sub"},`${m.from}・${label(m.date)}`),el("div",{className:"btns"},el("a",{className:"btn",style:"text-decoration:none",href:gmailUrl(m),target:"_blank",rel:"noopener noreferrer"},"Gmailで開く"),m.cat==="reply" && btn("もう返信した",() => markReplied(id))),
+    return [el("h2",{},m.subject),el("div",{className:"sub"},`${m.from}・${label(m.date)}`),el("div",{className:"btns"},el("a",{className:"btn",style:"text-decoration:none",href:gmailUrl(m),target:"_blank",rel:"noopener noreferrer"},"Gmailで開く"),m.cat==="reply" && btn("もう返信した",() => markReplied(id)),m.cat==="trash" ? btn("元に戻す",() => untrash(m)) : btn("消す",() => trashMail(m))),
       el("div",{className:"box",style:"white-space:pre-wrap;overflow-wrap:anywhere"},...linkify(m.body || "（本文なし）")),
       ...events.filter(e => m.slot && sameSlot(e,m.slot)).slice(0,1).map(e => el("div",{className:"box"},el("b",{},`${label(e.date)} ${e.start}${e.end ? "–"+e.end : ""} ${full(e)}`),el("div",{className:"btns"},btn("予定を開く",() => go("events","events",e.id))))),el("label",{},"分類",cat),
       claudeDrafts().filter(d => d.thread===m.thread).map(claudeBox),el("h3",{},mine || localDraft(m.thread) ? "自分の下書き" : "返信"),
