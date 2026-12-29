@@ -1159,7 +1159,7 @@ const lists = {
     const part = (name,ts,cls = "") => ts.length ? [el("section",{className:"tgroup "+cls,"aria-label":name},el("h2",{},name,el("span",{className:"count"},`${ts.length}件`)),ts.map(t => taskRow(t,id)))] : [];
     // 描き直しても、開いたままにする
     const fold = (key,name,ts) => ts.length ? [el("details",{className:"tgroup",open:ui[key],ontoggle:e => { ui[key] = e.target.open; }},el("summary",{},name,el("span",{className:"count"},`${ts.length}件`)),ts.map(t => taskRow(t,id)))] : [];
-    return [el("div",{className:"strip"},legend()),el("div",{className:"tlist"},taskForm,
+    return [el("div",{className:"strip"},legend()),el("div",{className:"tlist"},syncNote(),taskForm,
       ...part("期限切れ",open.filter(t => t.due && t.due<T),"over"),...part("今日",open.filter(t => t.due===T)),...part("7日以内",open.filter(t => t.due>T && t.due<=week)),...part("その先",open.filter(t => t.due>week)),...part("期限なし",open.filter(t => !t.due)),
       ...(open.length ? [] : [allDone("いま取りかかるタスクはありません")]),
       ...part("これから出てくる（30日以内）",next),...fold("later","もっと先",far),...fold("fin","終わった・消したタスク",fin),
@@ -1375,7 +1375,10 @@ const shared = x => { const {side,det,...rest} = x; return structuredClone(rest)
 const firstSync = () => ({url:gm.url,rev:0,at:0,data:shared(seed)});
 const readSync = () => { try { const x = JSON.parse(localStorage.getItem(SYNC_KEY)); if (x && x.url===gm.url && isObj(x.data)) return x; } catch {} return firstSync(); };
 let syncBase = readSync(), syncErr = "", syncing = null;
-const typing = () => dirty || document.activeElement.matches("input,textarea,select,[contenteditable]");
+const typing = () => { const a = document.activeElement, q = quickTask.elements.title;
+  return dirty || a.matches("textarea,select,[contenteditable],input:not([type=checkbox],[type=radio])") && !(a===q && !q.value); };
+// 届いた内容で描き直す。空のタスク欄にいたら、そこに戻す
+function redraw() { if (typing()) return; const q = quickTask.elements.title, on = document.activeElement===q; render(); if (on && q.isConnected) q.focus(); }
 async function syncOnce() {
   const u = mailApi(gm.url); if (!u || !gm.key) return "";
   if (syncBase.url!==gm.url) syncBase = firstSync();
@@ -1394,17 +1397,20 @@ async function syncOnce() {
     // 途中で失敗しても、次に開いたときに古い内容で上書きしないように、2つを必ず一緒に保存する
     try { localStorage.setItem(KEY,JSON.stringify(st)); localStorage.setItem(SYNC_KEY,JSON.stringify(syncBase)); }
     catch { try { localStorage.setItem(KEY,before); } catch {} return "この端末に保存できませんでした。"; }
-    if (!same(now,next)) { syncCompanies(); if (!typing()) render(); }
+    if (!same(now,next)) { syncCompanies(); redraw(); }
   }
   return "";
 }
+// タスクの画面の上に出す、この端末がほかの端末とそろっているか
+const syncNote = () => gm.key ? el("p",{className:"sub",id:"sync-note"},syncErr ? "ほかの端末とそろえられませんでした："+syncErr : syncBase.at ? "ほかの端末とそろえた時刻 "+new Date(syncBase.at).toLocaleString("ja-JP",{dateStyle:"short",timeStyle:"short"}) : "ほかの端末とそろえています…")
+  : el("div",{className:"box"},el("b",{},"この端末は、ほかの端末とつながっていません"),el("p",{className:"sub"},"タスクはこの端末の中だけに入ります。つなぐと、ほかの端末と同じになります。"),el("div",{className:"btns"},btn("ファイルで接続を移す",() => show("move","all"),"btn main"),btn("Gmailとつなぐ",() => go("mail","gmail","link"))));
 function syncNow() {
   clearTimeout(syncTimer);
-  return syncing ||= syncOnce().catch(() => "つながらなかったので、次に開いたときにそろえます。").then(e => { syncErr = e; syncing = null; return e; });
+  return syncing ||= syncOnce().catch(() => "つながらなかったので、次に開いたときにそろえます。").then(e => { syncErr = e; syncing = null; document.getElementById("sync-note")?.replaceWith(syncNote()); return e; });
 }
 // 同じブラウザの別のタブが保存したら、このタブの古い内容で上書きしないように読み直す
 addEventListener("storage",e => { if (e.key!==KEY && e.key!==SYNC_KEY) return;
-  try { Object.assign(st,pick(seed,JSON.parse(localStorage.getItem(KEY)) || {})); } catch { return; } syncBase = readSync(); syncCompanies(); if (!typing()) render(); });
+  try { Object.assign(st,pick(seed,JSON.parse(localStorage.getItem(KEY)) || {})); } catch { return; } syncBase = readSync(); syncCompanies(); redraw(); });
 // ===== ほかの端末へ移す（読み込んだ予定とメールは入れず、移した先で読み直す） =====
 const packMove = () => { const bare = ({raw,at,drafts,can,...x}) => x; return JSON.stringify({app:KEY,v:1,st,cal:bare(cal),gm:bare(gm)}); };
 // ファイルは信用せず、知っている項目のうち形の合うものだけを取り出す。違うファイルなら null
@@ -1713,9 +1719,11 @@ async function refresh() {
   if (gm.key && old(gm)) jobs.push(fetchMail(gm).then(e => { mailErr.textContent = e; return e; }));
   // 文字を入力している間は描き直さない
   const done = (await Promise.all(jobs)).includes("");
-  if (await pushCalendar() | done && !typing()) render();
+  if (await pushCalendar() | done) redraw();
 }
-addEventListener("visibilitychange",refresh); refresh();
+addEventListener("visibilitychange",refresh); addEventListener("focus",syncNow); refresh();
+// 開いたままの画面にも、ほかの端末で変えた内容を出す
+setInterval(() => { if (!document.hidden) syncNow(); },60000);
 </script>
 </body>
 </html>
