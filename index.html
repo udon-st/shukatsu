@@ -403,8 +403,16 @@ function buildEvents() {
   }
   // メールで見つけた予定は、同じ日時の予定がまだないときだけ足す
   for (const m of mails) { const x = m.cat!=="trash" && m.slot, id = x && `mail-${m.thread}-${x.date}-${x.start.replace(":","")}`;
-    if (x && !st.hide.includes(id) && !events.some(e => e.id===id || isSlot(e,x))) events.push({id,mail:m.id,title:`${m.company || slotName(m)} ${x.type}`,company:m.company,type:x.type,date:x.date,start:x.start,end:x.end,until:"",note:""}); }
+    if (x && !st.hide.includes(id) && !events.some(e => e.id===id || isSlot(e,x))) events.push({id,auto:true,mail:m.id,title:`${m.company || slotName(m)} ${x.type}`,company:m.company,type:x.type,date:x.date,start:x.start,end:x.end,until:"",note:""}); }
+  // 締切と受付開始。同じ企業・同じ日・同じ種類のものがもうあれば足さない
+  const due = (id,mail,company,name,what,date,start,note) => { const e = {id,auto:true,due:true,mail,title:`${company || name} ${what}`,company,type:guessType(what),date,start,end:"",until:"",note};
+    if (date>=T && !st.hide.includes(id) && !events.some(x => x.id===id || sameDue(x,e))) events.push(e); };
+  for (const t of st.tasks) if (t.by==="claude" && t.due && !t.done) due(`mail-t${hash(t.id)}`,mails.some(m => m.id===t.mail) ? t.mail : "",t.company,t.company,(["ES","適性検査"].includes(t.type) ? t.type+"締切" : `${t.title.replace(/（[^）]*）/g,"")}の締切`)+(/見込み/.test(t.title) ? "（見込み）" : ""),t.due,(t.title.match(/（(\d\d:\d\d)まで）/) || [,""])[1],[t.docs && "必要書類："+t.docs,t.src].filter(Boolean).join("\n"));
+  for (const m of mails) if (!["trash","other"].includes(m.cat)) for (const x of m.marks || []) due(`mail-${m.thread}-${x.date}-${hash(x.what)}`,m.id,m.company,slotName(m),x.what,x.date,x.start,"");
 }
+const hash = t => { let h = 0; for (const c of t) h = (h*31+c.codePointAt(0))>>>0; return h.toString(36); };
+const dueKind = t => /締切|〆切/.test(t) ? "締切" : /開始/.test(t) ? "開始" : "";
+const sameDue = (a,b) => a.date===b.date && a.type!==DAILY && (a.title===b.title || !!b.company && a.company===b.company && a.type===b.type && dueKind(a.title)===dueKind(b.title));
 const sameSlot = (e,x) => e.date===x.date && e.start===x.start;
 // 同じ時刻のゼミやバイトを、面接と取り違えない
 const isSlot = (e,x) => sameSlot(e,x) && (e.type!==DAILY || guessType(e.title)!=="その他");
@@ -430,9 +438,37 @@ function mailSlot(m) {
   const top = found.find(x => x?.length); if (!top || top.some(x => !sameSlot(x,top[0]))) return null;
   return {...top[0],end:found.flat().find(x => sameSlot(x,top[0]) && x.end)?.end || ""};
 }
+// メールの文から、応募・ES・書類・適性検査の締切と、受付開始の日を探す。返信や予約の期限は入れない
+// shortcut: 「締切：1月8日」「1月8日まで」「受付期間：1月8日〜1月20日」のような書き方だけ読む。読めない書き方が続いたら形を足す
+function mailMarks(m) {
+  if (m.bulk || /中止|キャンセル/.test(m.subject)) return [];
+  const levels = [], END = "(?:締め?切り?|〆切|期限|必着)", OPEN = "(?:受付|応募|エントリー|募集)";
+  for (const line of m.body.split(/\r?\n/)) { const q = line.match(/^[>\s]*/)[0], n = q.split(">").length-1; levels[n] = (levels[n] || "")+line.slice(q.length)+"\n"; }
+  const re = /(?<![\d\/])(?:(20\d\d)\s*[年\/.-]\s*)?(\d{1,2})\s*[月\/]\s*(\d{1,2})(?!\d)\s*日?\s*(?:\([^)\n]{1,6}\))?(?:\s*(午前|午後)?\s*(\d{1,2})\s*[:時]\s*(\d{2})?分?|\s*正午)?/g;
+  const label = near => { const k = guessType(near); return /ES|エントリーシート/.test(near) ? "ES" : k==="適性検査" ? k : /書類|履歴書/.test(near) ? "書類提出の" : /応募|エントリー|申し?込|募集|受付/.test(near) ? "応募の" : ""; };
+  for (const raw of levels) { const t = (raw || "").normalize("NFKC"), out = [];
+    for (const x of t.matchAll(re)) {
+      const before = t.slice(Math.max(0,x.index-60),x.index), after = t.slice(x.index+x[0].length,x.index+x[0].length+30), line = before.split("\n").pop()+x[0]+after.split("\n")[0];
+      const range = /^\s*(?:[~〜\-–―ー]|から)\s*(?:20\d\d\s*[年\/.-]\s*)?\d{1,2}\s*[月\/]/.test(after), term = /(受付|応募|エントリー|提出|募集|受検|受験)[^\n。]{0,4}期間[^\n。]{0,6}$/;
+      const last = /(?:[~〜\-–―ー]|から)\s*$/.test(before) && /(受付|応募|エントリー|提出|募集|受検|受験)[^\n。]{0,4}期間/.test(before);
+      const end = last || !range && (new RegExp(END+"[^\\n\\d。]{0,10}\\n?[^\\n\\d。]{0,3}$").test(before) || new RegExp("^\\s*(?:まで|"+END+")").test(after));
+      const begin = !end && (range && term.test(before) || new RegExp("^\\s*(?:より|から|に|以降)?[^\\n。\\d]{0,12}"+OPEN+"[^\\n。\\d]{0,6}(?:開始|スタート)").test(after) || new RegExp(OPEN+"[^\\n。\\d]{0,8}(?:開始|スタート)[^\\n\\d。]{0,8}$").test(before));
+      if (!end && !begin || /返信|返答|回答|連絡|出欠|キャンセル|変更|アンケート|予約|有効|辞退/.test(line)) continue;
+      const kind = label(line) || label(before.split("\n").slice(-3).join(" ")) || label(m.subject); if (!kind) continue;
+      const md = `${x[2].padStart(2,"0")}-${x[3].padStart(2,"0")}`, date = `${x[1] || +m.date.slice(0,4)+(md<m.date.slice(5) ? 1 : 0)}-${md}`;
+      if (!isDate(date) || ymd(day(date))!==date || date<m.date || daysApart(m.date,date)>300) continue;
+      const h = x[0].includes("正午") ? 12 : x[5] ? +x[5]+(x[4]==="午後" && +x[5]<12 ? 12 : 0) : NaN, mi = +(x[6] || 0);
+      const what = (/インターン/.test(line+m.subject) ? "インターン" : "")+(begin ? "の受付開始" : kind+"締切");
+      const it = {date,start:h<24 && mi<60 ? `${String(h).padStart(2,"0")}:${String(mi).padStart(2,"0")}` : "",what:what.startsWith("の") ? "応募"+what : what.replace("インターン応募の","インターンの").replace("インターン書類","インターン 書類")};
+      if (!out.some(o => o.date===it.date && o.what===it.what)) out.push(it);
+    }
+    if (out.length) return out.slice(0,6); }
+  return [];
+}
 // 会議の情報：自分で入れたもの → カレンダーのメモ → 同じ日時のメール、の順に使う
 function meetOf(e) {
   if (st.meet[e.id]) return {m:st.meet[e.id],from:""};
+  if (e.due) return {m:null,from:"",mail:mails.find(m => m.id===e.mail)};
   const mail = mails.find(m => e.mail ? m.id===e.mail : m.slot && sameSlot(m.slot,e)), p = mail && parseMeeting(mail.body), note = parseMeeting(e.note || "");
   // 同じ会議なら、IDとパスコードもあるメールのほうを使う
   if (note && p?.url!==note.url) return {m:note,from:"カレンダーのメモから"};
@@ -450,8 +486,9 @@ async function fetchCalendar(c) {
     buildEvents(); return saveCal() ? "" : "読み込みましたが、この端末に保存できませんでした。";
   } catch { return "通信できませんでした。ネットワークを確認してください。"; }
 }
+// 体を動かす予定（面接・説明会・適性検査）はマイカレンダー、締切と受付開始は「就活」カレンダーに入れる
 // カレンダーのデータに予定を足した新しいデータを返す。もうある予定と、カレンダーで消した予定は足さない
-const toCal = (e,url) => ({id:e.id,date:e.date,start:e.start,end:e.end,title:e.title,memo:[url,"メールから自動で入れた予定"].filter(Boolean).join("\n"),color:"#8a63b8",group:"",category:"other",cal:e.type==="面接" ? "main" : "job",updatedAt:Date.now(),repeat:null,exdates:[],endDate:""});
+const toCal = (e,url) => ({id:e.id,date:e.date,start:e.start,end:e.end,title:e.title,memo:[url,e.note,e.mail || !e.due ? "メールから自動で入れた予定" : "毎朝の締切調べで入れた予定"].filter(Boolean).join("\n"),color:"#8a63b8",group:"",category:"other",cal:e.due ? "job" : "main",updatedAt:Date.now(),repeat:null,exdates:[],endDate:""});
 function addToCal(d,list) {
   const gone = list.filter(e => d.tombstones?.[e.id]), rest = list.filter(e => !gone.includes(e) && !d.events.some(x => x.id===e.id));
   return {gone,rest,data:{...d,savedAt:Date.now(),events:[...d.events,...rest]}};
@@ -463,7 +500,7 @@ const NO_WRITE = "カレンダーに書き込めません。GitHubのトーク�
 let pushing = false, pushErr = "";
 // メールで見つけた、これからの予定を自作カレンダーに入れる。test のときは書き込めるかだけを確かめる
 async function pushCalendar(test) {
-  const list = events.filter(e => e.mail && e.date>=T);
+  const list = events.filter(e => e.auto && e.date>=T);
   if (pushing || !cal.token || !cal.raw || !test && !list.length) return false;
   pushing = true;
   try {
@@ -525,7 +562,7 @@ function buildMails() {
   const names = Object.keys(st.stage).sort((a,b) => b.length-a.length);
   mails = (gm.raw || []).map(m => { const [,name,addr] = m.from.match(/^\s*"?([^"<]*?)"?\s*<([^>]*)>/) || [,"",m.from], from = name || addr || "（差出人なし）", all = `${m.from} ${m.subject} ${m.body}`;
     return {id:m.id,thread:m.thread,from,addr,name,replyTo:m.replyTo || m.from,via:m.via || (/^(fwd?|転送):/i.test(m.subject) ? addr : ""),subject:m.subject || "（件名なし）",body:m.body,date:ymd(new Date(m.time)),unread:m.unread,bulk:m.bulk,to:m.to || "",cc:m.cc || "",count:m.count || 1,files:m.files || [],company:names.find(c => all.includes(c)) || "",type:guessType(m.subject),cat:Object.hasOwn(st.cats,m.id) && Object.hasOwn(MAIL_CATS,st.cats[m.id]) ? st.cats[m.id] : ""}; });
-  mails.forEach((m,i) => { m.slot = mailSlot(m); m.cat ||= guessCat({...gm.raw[i],slot:m.slot,company:m.company}); });
+  mails.forEach((m,i) => { m.slot = mailSlot(m); m.marks = mailMarks(m); m.cat ||= guessCat({...gm.raw[i],slot:m.slot,company:m.company}); });
   buildEvents();
 }
 const isUnread = m => m.unread && !st.read.includes(m.id);
@@ -975,13 +1012,13 @@ function autoTasks() {
   const jobs = events.filter(e => e.type!==DAILY && !e.cont);
   for (const e of [...jobs,...given.filter(g => !g.over && !jobs.some(x => twin(x,g)))]) for (const [key,title,from,due,keep] of stepsOf(e)) {
     // Claudeがメールから入れた「出す」タスクがあれば、同じものは作らない
-    if (key==="send" && (e.task || given.some(g => twin(g,e))) || add(e.date,keep)<T) continue;
+    if (key==="send" && (e.task || given.some(g => twin(g,e)) || st.tasks.some(t => t.by==="claude" && t.company===e.company && t.due===e.date)) || add(e.date,keep)<T) continue;
     const by = add(e.date,due);
     push({id:`a:${e.id}|${key}`,company:e.company,type:e.type,title,from:add(e.date,from),due:keep===0 && by<T ? T : by,why:`${label(e.date)} ${bare(e)}`,event:e.task ? "" : e.id,task:e.task});
   }
   for (const m of mails) {
     if (m.cat==="reply") push({id:`r:${m.id}`,company:m.company,type:m.type,title:`${m.company ? "" : m.from+"に"}返信する`,from:m.date,due:add(m.date,1),why:m.subject,mail:m.id,reply:true});
-    else if (m.cat==="date" && !m.slot && daysApart(m.date,T)<=14 && !st.tasks.some(t => t.mail===m.id)) push({id:`d:${m.id}`,company:m.company,type:m.type,title:"メールの日程・締切を確かめる",from:m.date,due:add(m.date,2),why:m.subject,mail:m.id});
+    else if (m.cat==="date" && !m.slot && !m.marks.length && daysApart(m.date,T)<=14 && !st.tasks.some(t => t.mail===m.id)) push({id:`d:${m.id}`,company:m.company,type:m.type,title:"メールの日程・締切を確かめる",from:m.date,due:add(m.date,2),why:m.subject,mail:m.id});
   }
   for (const c of companies(false)) if (!st.notes[c] && (st.added[c] || st.stage[c]>0)) push({id:`c:${c}`,company:c,type:"その他",title:"企業研究をしてまとめる",from:st.added[c] || T,due:st.added[c] ? add(st.added[c],7) : "",why:"企業研究がまだ入っていません",about:c});
   return out;
@@ -1447,7 +1484,7 @@ const details = {
   calendar() {
     const jobs = cal.raw ? cal.raw.filter(isJob).length : 0;
     return [el("h2",{},"カレンダーとの接続"),cal.raw ? el("p",{},`つながっています。最後に読み込んだのは ${new Date(cal.at).toLocaleString("ja-JP",{dateStyle:"short",timeStyle:"short"})}、就活 ${jobs}件・普段 ${cal.raw.length-jobs}件です。`) : el("p",{},"つなぐと、自作カレンダーの予定が出ます。"),
-      el("p",{className:"sub"},"メールで見つけた面接・説明会・適性検査を、カレンダーに自動で足します。今ある予定は変えません。トークンはこのブラウザの中にだけ保存します。"),pushErr && el("p",{className:"err",role:"alert"},pushErr),
+      el("p",{className:"sub"},"メールで見つけた面接・説明会・適性検査をマイカレンダーに、締切と受付開始を「就活」カレンダーに、自動で足します。今ある予定は変えません。トークンはこのブラウザの中にだけ保存します。"),pushErr && el("p",{className:"err",role:"alert"},pushErr),
       calForm,!cal.token && moveLink(),cal.raw && el("div",{className:"btns"},btn("今すぐ読み込む",() => calForm.requestSubmit()),btn("書き込めるか確かめる",async e => { const b = e.currentTarget; b.disabled = true; const ok = await pushCalendar(true); if (ok) await pushCalendar(); render(); show(); if (ok) alert("書き込めます。メールで見つけた予定は、自動でカレンダーに入ります。"); }),btn("接続をやめる",() => { if (!confirm("接続をやめて、トークンと読み込んだ予定をこの端末から消しますか？")) return; localStorage.removeItem(CAL_KEY); cal = {...cal,token:"",at:0,raw:null}; buildEvents(); render(); }))];
   },
   addCompany() { const found = calCompanies(), put = cs => { cs.forEach(c => { st.stage[c] = 0; }); if (save()) { syncCompanies(); render(); } };
@@ -1476,7 +1513,7 @@ const details = {
       m?.memo && el("div",{className:"box",style:"white-space:pre-wrap"},el("b",{},"メモ\n"),m.memo),
       e.note && el("div",{className:"box",style:"white-space:pre-wrap;overflow-wrap:anywhere"},el("b",{},"カレンダーのメモ\n"),e.note),
       (mail || other) && el("div",{},el("h3",{},"元のメール"),mailRow(mail || other)),
-      e.mail && el("div",{className:"box"},el("p",{className:"sub"},"メールの文から読み取った予定です。日時が合っているか、元のメールで確かめてください。"+(pushErr || "自作カレンダーには、次にメールを読み込んだときに入ります。")),btn("この予定を出さない",() => { st.hide.push(id); if (save()) { buildEvents(); show(); render(); } })),
+      e.auto && el("div",{className:"box"},el("p",{className:"sub"},(e.mail ? "メールの文から読み取った予定です。日時が合っているか、元のメールで確かめてください。" : "毎朝の締切調べで見つけた予定です。日付が合っているか、公式ページで確かめてください。")+(pushErr || "自作カレンダーには、次にメールを読み込んだときに入ります。")),btn("この予定を出さない",() => { st.hide.push(id); if (save()) { buildEvents(); show(); render(); } })),
       !found && el("div",{className:"btns"},btn(m ? "会議情報・リンクを編集" : "会議情報・リンクを追加",() => show("events",id,"edit")))];
   },
   mail(id,mode) {
@@ -1622,6 +1659,16 @@ buildEvents(); buildMails();
   const sl = (body,subject = "面接のご案内",date = "2026-12-29") => { const x = mailSlot({body,subject,date}); return x ? `${x.date} ${x.start} ${x.end} ${x.type}` : ""; };
   console.assert(sl("> 1月21(木) 9:05から参加\n>> 2026/12/21 16:48、Aのメール:\n>> 日時：2027年1月21日（木）09:05～09:45")==="2027-01-21 09:05 09:45 面接" && sl("日付：1月8日(金)\n時間：午後2時～午後3時")==="2027-01-08 14:00 15:00 面接","メールの日時");
   console.assert([sl("1月8日 10:00\n1月9日 10:00"),sl("1月8日 23:59まで"),sl("回答期限：1月8日 12:00"),sl("12月20日 10:00"),sl("1月8日 10:00","セール"),sl("13月8日 10:00")].join("")==="","候補・締切・過去・無関係は予定にしない");
+  const mk = (body,subject = "選考のご案内",o) => mailMarks({body,subject,date:"2026-12-29",...o}).map(x => `${x.date} ${x.start} ${x.what}`.replace("  "," ")).join("/");
+  const mkIs = (got,want) => console.assert(got===want,"締切の読み取り",got,want);
+  mkIs(mk("ES提出締切：1月8日(金) 12:00"),"2027-01-08 12:00 ES締切");
+  mkIs(mk("エントリーシートは1月8日(金)正午までにご提出ください。"),"2027-01-08 12:00 ES締切");
+  mkIs(mk("【応募締切】\n2027年1月20日(水) 23:59"),"2027-01-20 23:59 応募の締切");
+  mkIs(mk("応募受付期間：1月8日(金)10:00〜1月20日(水)17:00","夏インターンのご案内"),"2027-01-08 10:00 インターンの受付開始/2027-01-20 17:00 インターンの締切");
+  mkIs(mk("1月10日よりエントリー受付を開始します。"),"2027-01-10 応募の受付開始");
+  mkIs(mk("Webテストの受検期限：1/15 23:59"),"2027-01-15 23:59 適性検査締切");
+  mkIs(mk("参加の可否を1月8日までにご返信ください。\n面接日時：1月9日 10:00〜11:00\n12月1日まで応募受付"),"");
+  mkIs(mk("ES締切：1月8日","x",{bulk:true}),"");
   const a = linkify("見て https://a.jp/x?b=1。 (https://b.jp/) [こちら](https://c.jp/d) [https://bank.jp](https://evil.jp/)").filter(x => x.href);
   console.assert(a.map(x => x.href).join(" ")==="https://a.jp/x?b=1 https://b.jp/ https://c.jp/d https://evil.jp/" && a[2].textContent==="こちら" && a[3].textContent==="https://evil.jp/","本文のリンク");
 const was = gm; gm = {...gm,me:"me.job@gmail.com"}; const ra = (subject,body,name = "") => replyAddr({subject,body,name,from:"me@gmail.com",replyTo:"me@gmail.com"});
