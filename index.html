@@ -23,7 +23,7 @@ button{background:none;border:0;padding:0;cursor:pointer;text-align:left}
 h1{font-size:16px;margin:0}h2{font-size:17px;margin:0 0 4px}h3{font-size:12px;color:var(--text-muted);margin:0;padding:16px 16px 6px;font-weight:600}
 .k0{--k:var(--k0);--kb:var(--k0b);--kt:var(--k0t)}.k1{--k:var(--k1);--kb:var(--k1b);--kt:var(--k1t)}.k2{--k:var(--k2);--kb:var(--k2b);--kt:var(--k2t)}.k3{--k:var(--k3);--kb:var(--k3b);--kt:var(--k3t)}.k4{--k:var(--k4);--kb:var(--k4b);--kt:var(--k4t)}.k5{--k:var(--k5);--kb:var(--k5b);--kt:var(--k5t)}
 #app{position:relative;height:100dvh;display:grid;grid-template:52px minmax(0,1fr)/72px var(--side-w,216px) minmax(0,1fr);grid-template-areas:"nav side head" "nav side view"}
-#app.open{grid-template-columns:72px var(--side-w,216px) minmax(0,1fr) 390px;grid-template-areas:"nav side head detail" "nav side view detail"}
+#app.open{grid-template-columns:72px var(--side-w,216px) minmax(0,1fr) max(360px,min(var(--det-w,44vw),calc(100vw - 72px - var(--side-w,216px) - 320px)));grid-template-areas:"nav side head detail" "nav side view detail"}
 #nav{grid-area:nav;background:var(--rail);display:flex;flex-direction:column;gap:6px;padding:10px 8px}
 #nav button{color:var(--side-text);border-radius:10px;padding:7px 0;text-align:center;font-size:11px;position:relative}
 #nav svg{display:block;margin:0 auto 2px}
@@ -119,7 +119,10 @@ input.ring[type=checkbox]{appearance:none;width:22px;height:22px;border:2px soli
 #grip:hover::after,#grip:focus-visible::after{content:"";position:absolute;inset:0 auto 0 3px;width:3px;background:var(--side-active)}
 #head{grid-area:head;display:flex;align-items:center;gap:10px;padding:0 16px;border-bottom:1px solid var(--border)}
 #view{grid-area:view;overflow-y:auto;container-type:inline-size}
-#detail{grid-area:detail;overflow-y:auto;border-left:1px solid var(--border);padding:14px 18px 24px;display:none}
+#dgrip{display:none;grid-area:detail;justify-self:start;width:12px;z-index:2;cursor:col-resize;touch-action:none;border:solid var(--cell);border-width:0 1px;background:var(--accent-soft)}
+#dgrip::before{content:"";position:absolute;top:50%;left:3px;width:4px;height:44px;margin-top:-22px;border-radius:2px;background:var(--border-input)}#dgrip:hover::before,#dgrip:focus-visible::before{background:var(--accent-text)}
+@media(min-width:1200px){.open #dgrip{display:block;position:relative}}
+#detail{grid-area:detail;overflow-y:auto;border-left:12px solid var(--accent-soft);padding:14px 18px 24px;display:none}
 .open #detail{display:block}
 #detail h3{padding:18px 0 4px}#detail .row{padding-left:4px;padding-right:4px}
 .dot{height:8px;width:8px;border-radius:50%;background:var(--k);flex:none}
@@ -134,7 +137,7 @@ button.row:hover,.card:hover{background:var(--surface)}
 .from{width:150px;flex:none}
 .from{font-weight:400}
 .mail{padding:0 12px 0 6px;gap:0;background:var(--surface)}
-.mail.unread{background:var(--bg)}.mail.sel{background:var(--accent-soft)}
+.mail.unread{background:var(--bg)}.mail.sel{background:var(--accent-soft);box-shadow:inset 4px 0 var(--accent)}
 .mail:hover{box-shadow:inset 0 0 0 1px var(--cell)}
 .unread .from,.unread .subj,.unread .date{font-weight:700;color:var(--text)}
 .snip{color:var(--text-muted)}
@@ -201,7 +204,6 @@ input[type=checkbox]{width:18px;height:18px;accent-color:var(--accent);flex:none
 .files{display:flex;flex-wrap:wrap;gap:8px;padding:0 14px 10px}.files:empty{display:none}.got .files{padding:10px 0 0}
 .file{display:flex;align-items:center;gap:8px;max-width:100%;padding:6px 10px;border:1px solid var(--border);border-radius:8px;background:var(--surface);font-size:13px}.file svg{display:block;width:16px;height:16px}.file.miss{border-color:var(--danger);color:var(--danger)}
 .past{border-top:1px solid var(--border);padding:10px 0}.past summary{display:flex;gap:10px;color:var(--text)}
-@media(min-width:1200px){#app.open.write{grid-template-columns:72px var(--side-w,216px) minmax(0,1fr) minmax(390px,600px)}}
 @media(max-width:899px){
 .cbar{order:-1;top:-14px;bottom:auto;border-top:0;border-bottom:1px solid var(--border);border-radius:10px 10px 0 0}.menu{bottom:auto;top:calc(100% + 4px)}.fmt .menu{top:auto;bottom:calc(100% + 4px)}
 .fmt{position:sticky;bottom:-16px;z-index:2}.rich,.frow input:not([type=checkbox]){font-size:16px}.tool,.pop>summary{min-width:38px;height:40px}
@@ -251,7 +253,7 @@ body{font-size:15px}
 </style>
 </head>
 <body>
-<div id="app"><nav id="nav" aria-label="メニュー"></nav><button type="button" id="shade" aria-label="絞り込みを閉じる"></button><aside id="side" aria-label="絞り込み"></aside><button type="button" id="grip"></button><header id="head"></header><main id="view"></main><aside id="detail" aria-label="詳細"></aside></div>
+<div id="app"><nav id="nav" aria-label="メニュー"></nav><button type="button" id="shade" aria-label="絞り込みを閉じる"></button><aside id="side" aria-label="絞り込み"></aside><button type="button" id="grip"></button><header id="head"></header><main id="view"></main><div id="dgrip" role="separator" tabindex="0" aria-orientation="vertical" aria-label="一覧と詳細の境目" title="ドラッグで幅を変更、ダブルクリックで元の幅"></div><aside id="detail" aria-label="詳細"></aside></div>
 <script>
 "use strict";
 // 予定は自作カレンダーから読むだけ。メールはGmailから読み、送信と下書きの保存は本人がボタンを押したときだけ。ほかに入力した内容はこの端末の localStorage にだけ保存する
@@ -319,7 +321,7 @@ const holidayName = (date) => holidaysOf(Number(date.slice(0, 4)))[date] || "";
 let events = [], mails = [];
 const seed = {hide:[],
   meet:{},tasks:[],stage:{},practice:[],
-  drafts:{},notes:{},cats:{},side:216,read:[],star:[],sites:[{name:"career-tetsujin",url:"https://career-tetsujin.jp/"},{name:"Goodfind",url:"https://www.goodfind.jp/"}],home:[["week",1],["claude",1],["mail",1],["tasks",1],["sites",2]]};
+  drafts:{},notes:{},cats:{},side:216,det:0,read:[],star:[],sites:[{name:"career-tetsujin",url:"https://career-tetsujin.jp/"},{name:"Goodfind",url:"https://www.goodfind.jp/"}],home:[["week",1],["claude",1],["mail",1],["tasks",1],["sites",2]]};
 let old;
 try { old = JSON.parse(localStorage.getItem(KEY)) || {}; } catch { old = {}; }
 const st = {...structuredClone(seed),...old};
@@ -1045,7 +1047,7 @@ function merge3(b,l,r) {
     return Object.fromEntries([...new Set([...Object.keys(r),...Object.keys(l)])].map(k => [k,merge3(at(b,k),at(l,k),at(r,k))]).filter(x => x[1]!==undefined)); }
   return l===undefined ? r : l;
 }
-const shared = x => { const {side,...rest} = x; return structuredClone(rest); };
+const shared = x => { const {side,det,...rest} = x; return structuredClone(rest); };
 const firstSync = () => ({url:gm.url,rev:0,at:0,data:shared(seed)});
 const readSync = () => { try { const x = JSON.parse(localStorage.getItem(SYNC_KEY)); if (x && x.url===gm.url && isObj(x.data)) return x; } catch {} return firstSync(); };
 let syncBase = readSync(), syncErr = "", syncing = null;
@@ -1273,6 +1275,16 @@ grip.onpointermove = e => { if (dragX===null || (!moved && Math.abs(e.clientX-dr
 grip.onpointerup = grip.onpointercancel = () => { if (dragX!==null && moved) save(); dragX = null; };
 grip.onclick = () => { if (moved) { moved = false; return; } setSide(st.side ? 0 : 216); save(); };
 setSide(Number.isFinite(st.side) ? st.side : 216);
+// 一覧と詳細の境目：ドラッグか左右の矢印キーで幅を変える。上限と下限は CSS 側で守る
+const dgrip = document.getElementById("dgrip"), detW = () => document.getElementById("detail").getBoundingClientRect().width;
+function setDet(w) { if (w) { st.det = Math.round(w); app.style.setProperty("--det-w",st.det+"px"); } else { st.det = 0; app.style.removeProperty("--det-w"); } }
+let detOff = null;
+dgrip.onpointerdown = e => { detOff = innerWidth-e.clientX-detW(); dgrip.setPointerCapture(e.pointerId); };
+dgrip.onpointermove = e => { if (detOff!==null) setDet(Math.max(360,innerWidth-e.clientX-detOff)); };
+dgrip.onpointerup = dgrip.onpointercancel = () => { if (detOff===null) return; detOff = null; if (st.det) { setDet(detW()); save(); } };
+dgrip.ondblclick = () => { setDet(0); save(); };
+dgrip.onkeydown = e => { const d = {ArrowLeft:30,ArrowRight:-30}[e.key]; if (!d) return; e.preventDefault(); setDet(detW()+d); setDet(detW()); save(); };
+if (Number.isFinite(st.det)) setDet(st.det);
 document.getElementById("shade").onclick = () => { ui.side = false; render(); };
 // 自己チェック（開発者ツールの Console に、失敗したときだけ出る）
 { const p = parseMeeting("https://zoom.us/j/00000000000。当日は\nミーティングID: 000 0000 0000\nパスコード: sample");
