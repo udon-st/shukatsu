@@ -1712,8 +1712,18 @@ const was = gm; gm = {...gm,me:"me.job@gmail.com"}; const ra = (subject,body,nam
   console.assert(ch('<b onclick="x()">a</b><script>x()<\/script><img src=x onerror=x()><a href="javascript:x()">b</a><a href="https://a.jp/">c</a>')==='<b>a</b><span>b</span><a href="https://a.jp/">c</a>',"書式の安全な取り込み");
   console.assert(ch('<span style="color:#fff;font-size:30px;font-weight:700;position:fixed">a</span>',{paste:true})==='<span style="font-weight: bold;">a</span>' && ch('<font size="5" color="#c5221f">a</font>').includes("x-large"),"貼り付けと文字の大きさ"); }
 render();
+// 開いたまま残った古い版を、画面に戻ったときに新しい版へ切り替える。書いている間は切り替えない
+async function update() {
+  try {
+    const at = (await fetch(location.pathname,{method:"HEAD",cache:"no-store"})).headers.get("Last-Modified");
+    // 読み直しても古いままのときに、何度も読み直さない
+    if (!(Date.parse(at)>Date.parse(document.lastModified)) || sessionStorage.getItem("shukatsu-ver")===at || typing() || document.querySelector("#app.write")) return;
+    sessionStorage.setItem("shukatsu-ver",at); location.reload();
+  } catch {}
+}
 async function refresh() {
   syncNow(); if (document.hidden) return;
+  update();
   const old = x => Date.now()-x.at > 3e5, jobs = [];
   if (cal.token && old(cal)) jobs.push(fetchCalendar(cal).then(e => { calErr.textContent = e; return e; }));
   if (gm.key && old(gm)) jobs.push(fetchMail(gm).then(e => { mailErr.textContent = e; return e; }));
