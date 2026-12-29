@@ -140,6 +140,8 @@ button.row:hover,.card:hover{background:var(--surface)}
 .snip{color:var(--text-muted)}
 .star{width:34px;align-self:stretch;flex:none;text-align:center;font-size:17px;color:var(--text-muted)}
 .star[aria-pressed=true]{color:var(--k3t)}
+.pick{display:grid;place-items:center;flex:none;width:34px;min-height:36px;align-self:stretch;margin:0;cursor:pointer}.mail.picked{background:var(--accent-soft)}.mail .pick+.star{width:28px}
+.pickbar{display:flex;align-items:center;gap:8px;min-height:36px;margin:8px 0 -6px -10px}.pickbar[hidden]{display:none}.pop.down>summary{background:var(--accent-soft);color:var(--accent-text);font-weight:600;padding:0 12px}.pop.down .menu{bottom:auto;top:calc(100% + 4px);min-width:170px}
 .mopen{display:flex;gap:12px;align-items:center;flex:1;min-width:0;padding:8px 0}
 .sr{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%)}
 .strip [type=search]{border-radius:20px;background:var(--surface);padding:7px 16px;margin-bottom:8px}
@@ -259,7 +261,7 @@ const DAILY = "普段";
 const TYPES = ["面接","ES","説明会","適性検査","その他"];
 const STAGES = ["気になる","ES・適性検査","面談・面接","結果待ち"];
 const WD = "日月火水木金土";
-const MAIL_CATS = {reply:"要返信",wait:"返信待ち",date:"日程・締切",info:"お知らせ",done:"完了",other:"就活以外",bounce:"届かなかった",trash:"ゴミ箱"};
+const MAIL_CATS = {reply:"要返信",wait:"返信待ち",date:"日程・締切",info:"お知らせ",done:"完了",other:"就活以外",trash:"ゴミ箱"};
 const DRAFT_CATS = {dclaude:"Claudeの下書き",dme:"自分の下書き"};
 const pad = n => String(n).padStart(2,"0");
 const ymd = d => `${d.getFullYear()}-${pad(d.getMonth()+1)}-${pad(d.getDate())}`;
@@ -438,9 +440,10 @@ if (gm.drafts.some(d => !Array.isArray(d.list)) || gm.raw?.some(m => !Array.isAr
 const JOB = /就活|就職|新卒|採用|エントリー|選考|面接|面談|インターン|説明会|マイページ|適性検査|内定|人事|奨学金|キャリア|履歴書|\d\d卒/;
 const NO_REPLY = /送信専用|自動(送信|配信|返信)|返信(は|を|に|いただいても|されても)?[^。\n]{0,12}(できません|しない|不可|お答え|ご遠慮)/;
 // 本文を文ごとに見て決める。「心当たりのない方はご連絡ください」のような決まり文句は、返信の依頼と数えない
+const isBounce = m => /mailer-daemon|postmaster/i.test(`${m.from} ${m.addr || ""}`);
 function guessCat(m) {
   if (m.sent) return "wait";
-  if (/mailer-daemon|postmaster/i.test(m.from)) return "bounce";
+  if (isBounce(m)) return "info";
   if (!m.company && !JOB.test(`${m.from} ${m.subject} ${m.body}`)) return "other";
   const HEAD = /^(?:from|差出人|送信者|date|日付|日時|sent|to|宛先|cc|件名|subject)\s*:.*$/gim, squash = x => x.replace(/[\s"]/g,"");
   // 転送が重なっているときは、文が書かれている最初のところだけを見る。その下の引用は古いやり取り
@@ -460,7 +463,7 @@ function guessCat(m) {
 function buildMails() {
   const names = Object.keys(st.stage).sort((a,b) => b.length-a.length);
   mails = (gm.raw || []).map(m => { const [,name,addr] = m.from.match(/^\s*"?([^"<]*?)"?\s*<([^>]*)>/) || [,"",m.from], from = name || addr || "（差出人なし）", all = `${m.from} ${m.subject} ${m.body}`;
-    return {id:m.id,thread:m.thread,from,addr,name,replyTo:m.replyTo || m.from,via:m.via || (/^(fwd?|転送):/i.test(m.subject) ? addr : ""),subject:m.subject || "（件名なし）",body:m.body,date:ymd(new Date(m.time)),unread:m.unread,bulk:m.bulk,to:m.to || "",cc:m.cc || "",count:m.count || 1,files:m.files || [],company:names.find(c => all.includes(c)) || "",type:guessType(m.subject),cat:Object.hasOwn(st.cats,m.id) ? st.cats[m.id] : ""}; });
+    return {id:m.id,thread:m.thread,from,addr,name,replyTo:m.replyTo || m.from,via:m.via || (/^(fwd?|転送):/i.test(m.subject) ? addr : ""),subject:m.subject || "（件名なし）",body:m.body,date:ymd(new Date(m.time)),unread:m.unread,bulk:m.bulk,to:m.to || "",cc:m.cc || "",count:m.count || 1,files:m.files || [],company:names.find(c => all.includes(c)) || "",type:guessType(m.subject),cat:Object.hasOwn(st.cats,m.id) && Object.hasOwn(MAIL_CATS,st.cats[m.id]) ? st.cats[m.id] : ""}; });
   mails.forEach((m,i) => { m.slot = mailSlot(m); m.cat ||= guessCat({...gm.raw[i],slot:m.slot,company:m.company}); });
   buildEvents();
 }
@@ -589,22 +592,41 @@ const dueTag = d => { const n = daysTo(d); return tag(n<0 ? `${-n}日超過` : n
 const eventRow = (e,sel) => { const m = meetOf(e).m, more = m && (m.form==="対面" ? m.place : m.mid ? `ID ${m.mid}` : m.form);
   return row("events",e,sel,el("span",{className:"dot"}),el("span",{className:"when"},`${label(e.date)} ${e.start || "終日"}`),el("span",{className:"g"},full(e),more && el("span",{className:"sub"},"　"+more),e.mail && el("span",{className:"sub"},"　メールから")),tag(e.type)); };
 // Gmail と同じ並び：星・差出人・件名と本文の書き出し・分類・日付。未読は太字
-const mailRow = (m,sel) => { const star = st.star.includes(m.id), unread = isUnread(m);
-  return el("div",{className:`row mail${sel===m.id ? " sel" : ""}${unread ? " unread" : ""}`},
+const mailRow = (m,sel,pick) => { const star = st.star.includes(m.id), unread = isUnread(m);
+  return el("div",{className:`row mail${sel===m.id ? " sel" : ""}${unread ? " unread" : ""}${pick && picked.has(m.id) ? " picked" : ""}`},
+    pick && el("label",{className:"pick"},el("input",{type:"checkbox",checked:picked.has(m.id),"aria-label":`${m.from}「${m.subject}」を選ぶ`,onchange:e => { e.target.checked ? picked.add(m.id) : picked.delete(m.id); e.target.closest(".row").classList.toggle("picked",e.target.checked); drawPick(); }})),
     el("button",{type:"button",className:"star","aria-pressed":String(star),"aria-label":`${m.subject}にスターを付ける`,onclick:() => { st.star = star ? st.star.filter(x => x!==m.id) : [...st.star,m.id]; save(); render(); }},star ? "★" : "☆"),
     el("button",{type:"button",className:"mopen",onclick:() => { if (unread) { st.read.push(m.id); save(); } show("mail",m.id); }},
-      el("span",{className:"from cut"},m.from,unread && el("span",{className:"sr"},"（未読）")),el("span",{className:"g cut"},m.files.length>0 && el("span",{role:"img","aria-label":"添付あり"},"📎 "),el("span",{className:"subj"},m.subject),el("span",{className:"snip"}," - "+m.body.replace(/\[([^\[\]\n]+)\]\(https?:[^\s()]+\)/g,"$1").replace(/\s+/g," "))),tag(MAIL_CATS[m.cat],m.cat==="bounce" ? "r" : m.cat==="reply" ? "a" : "n"),el("span",{className:"sub date"},m.date===T ? "今日" : label(m.date)))); };
+      el("span",{className:"from cut"},m.from,unread && el("span",{className:"sr"},"（未読）")),el("span",{className:"g cut"},m.files.length>0 && el("span",{role:"img","aria-label":"添付あり"},"📎 "),el("span",{className:"subj"},m.subject),el("span",{className:"snip"}," - "+m.body.replace(/\[([^\[\]\n]+)\]\(https?:[^\s()]+\)/g,"$1").replace(/\s+/g," "))),tag(MAIL_CATS[m.cat],m.cat==="reply" ? "a" : "n"),el("span",{className:"sub date"},m.date===T ? "今日" : label(m.date)))); };
 // 就活と関係のないメールは「就活以外」を選んだときだけ出す
 const inbox = () => mails.filter(m => match(m) && (!["other","trash"].includes(m.cat) || ui.cat===m.cat));
 // 1回だけ作って使い回す。検索では一覧だけ描き直す（日本語の変換を途中で切らないため）
 const mailList = el("div");
+// ===== まとめて選ぶ。動かすのは、今の一覧に見えているものだけ =====
+const picked = new Set(), pickBar = el("div",{className:"pickbar"});
+let shownMails = [], undo = null;
+function moveMails(list,cat) {
+  undo = {text:`${list.length}通を${cat ? `「${MAIL_CATS[cat]}」に移しました` : "元に戻しました"}`,was:list.map(m => [m.id,Object.hasOwn(st.cats,m.id) ? st.cats[m.id] : null])};
+  setCats(list.map(m => [m.id,cat]));
+}
+// 分類が空なら手で付けた分類を外し、自動の分類に戻す
+function setCats(pairs) { for (const [id,c] of pairs) { if (c) st.cats[id] = c; else delete st.cats[id]; } picked.clear(); save(); buildMails(); render(); }
+function drawPick() {
+  const on = shownMails.filter(m => picked.has(m.id)), all = el("input",{type:"checkbox",checked:on.length>0 && on.length===shownMails.length,indeterminate:on.length>0 && on.length<shownMails.length,"aria-label":"一覧のメールをすべて選ぶ",onchange:e => { shownMails.forEach(m => e.target.checked ? picked.add(m.id) : picked.delete(m.id)); fillMail(route().kind==="mail" ? route().id : ""); }});
+  pickBar.hidden = !shownMails.length && !undo;
+  pickBar.replaceChildren(...[shownMails.length>0 && el("label",{className:"pick"},all),...(on.length ? [el("b",{},`${on.length}通`),
+    pop("移動先を選ぶ",el("span",{},"移動 ▾"),"down",Object.entries(MAIL_CATS).filter(([k]) => k!=="trash" && k!==ui.cat).map(([k,n]) => el("button",{type:"button",onclick:() => moveMails(on,k)},n))),
+    ui.cat==="trash" ? btn("元に戻す",() => moveMails(on,"")) : btn("ゴミ箱へ",() => moveMails(on,"trash"))]
+    : undo ? [el("span",{className:"g",role:"status"},undo.text),btn("取り消す",() => { const u = undo; undo = null; setCats(u.was); })] : [el("span",{className:"sub"},"すべて選ぶ")])].filter(Boolean));
+}
 function fillMail(id) {
   if (Object.hasOwn(DRAFT_CATS,ui.cat)) {
     const q = ui.q.trim().toLowerCase(), list = (ui.cat==="dclaude" ? claudeDrafts() : myDrafts()).filter(d => !q || `${d.to} ${d.subject} ${d.body}`.toLowerCase().includes(q));
-    mailList.replaceChildren(...(list.length ? list.map(draftRow) : [el("p",{className:"empty"},ui.cat==="dclaude" ? "Claudeが書いた下書きはありません。" : "自分の下書きはありません。")])); return;
+    mailList.replaceChildren(...(list.length ? list.map(draftRow) : [el("p",{className:"empty"},ui.cat==="dclaude" ? "Claudeが書いた下書きはありません。" : "自分の下書きはありません。")])); shownMails = []; pickBar.hidden = true; return;
   }
   const q = ui.q.trim().toLowerCase(), shown = inbox().filter(m => (!ui.cat || m.cat===ui.cat) && (!q || `${m.from} ${m.subject} ${m.body}`.toLowerCase().includes(q)));
-  mailList.replaceChildren(...(shown.length ? shown.map(m => mailRow(m,id)) : [el("p",{className:"empty"},gm.raw ? "この条件のメールはありません。" : "まだGmailとつながっていません。")]));
+  mailList.replaceChildren(...(shown.length ? shown.map(m => mailRow(m,id,true)) : [el("p",{className:"empty"},gm.raw ? "この条件のメールはありません。" : "まだGmailとつながっていません。")]));
+  shownMails = shown; drawPick();
 }
 // ===== 下書き：Claudeが書いたもの（Gmailの「Claude」ラベル）と、自分が書いたもの（Gmailか、この端末の書きかけ） =====
 const claudeDrafts = () => gm.drafts.filter(d => d.claude);
@@ -867,7 +889,7 @@ const lists = {
   mail(id) {
     fillMail(id);
     return [el("div",{className:"strip"},mailSearch,el("div",{className:"bar"},legend(),btn(gm.raw ? "接続中" : "Gmailとつなぐ",() => show("gmail","link"))),el("div",{className:"btns"},btn("＋ メールを書く",() => { show("compose","new"); },"btn main"),
-      ...Object.entries(DRAFT_CATS).map(([k,n]) => el("button",{type:"button",className:"btn","aria-pressed":String(ui.cat===k),onclick:() => { ui.cat = ui.cat===k ? "" : k; render(); }},`${n} ${(k==="dclaude" ? claudeDrafts() : myDrafts()).length}`)))),mailList];
+      ...Object.entries(DRAFT_CATS).map(([k,n]) => el("button",{type:"button",className:"btn","aria-pressed":String(ui.cat===k),onclick:() => { ui.cat = ui.cat===k ? "" : k; render(); }},`${n} ${(k==="dclaude" ? claudeDrafts() : myDrafts()).length}`))),pickBar),mailList];
   },
   tasks() {
     const shown = st.tasks.filter(match).sort((a,b) => a.done-b.done || (a.due||"9").localeCompare(b.due||"9"));
@@ -886,7 +908,7 @@ function trashMail(m) { m.cat = st.cats[m.id] = "trash"; save(); show(); render(
 function untrash(m) { delete st.cats[m.id]; save(); buildMails(); render(); }
 function markReplied(id) { mails.find(m => m.id===id).cat = st.cats[id] = "wait"; save(); render(); }
 function nudges() {
-  return [...mails.filter(m => m.cat==="bounce").map(m => ({text:"届かなかったメールがあります。",sub:"宛先を確認して、送り直してください。",open:() => show("mail",m.id),act:[btn("内容を見る",() => show("mail",m.id),"btn main"),btn("確認した",() => { m.cat = st.cats[m.id] = "done"; save(); render(); })]})),
+  return [...mails.filter(m => isBounce(m) && !Object.hasOwn(st.cats,m.id)).map(m => ({text:"届かなかったメールがあります。",sub:"宛先を確認して、送り直してください。",open:() => show("mail",m.id),act:[btn("内容を見る",() => show("mail",m.id),"btn main"),btn("確認した",() => { m.cat = st.cats[m.id] = "done"; save(); render(); })]})),
     ...gm.drafts.filter(d => d.failed).map(d => ({text:"時間指定の送信ができませんでした。",sub:d.subject || "（件名なし）",open:() => openDraft(d),act:[btn("下書きを見る",() => openDraft(d),"btn main")]})),
     ...inbox().filter(m => m.cat==="reply").map(m => { const n = -daysTo(m.date), draft = hasDraft(m), open = () => show("mail",m.id);
       return {text:`${m.company || m.from}への返信がまだのようです。`,sub:[m.subject,n>0 && `届いてから${n}日`,draft && "書きかけの下書きがあります"].filter(Boolean).join("・"),open,act:[btn(draft ? "下書きを見る" : "メールを見る",open,"btn main"),btn("もう返信した",() => markReplied(m.id))]}; }),
