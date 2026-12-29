@@ -320,7 +320,7 @@ const holidayName = (date) => holidaysOf(Number(date.slice(0, 4)))[date] || "";
 
 let events = [], mails = [];
 const seed = {hide:[],
-  meet:{},tasks:[],stage:{},practice:[],
+  meet:{},tasks:[],stage:{},login:{},got:[],practice:[],
   drafts:{},notes:{},cats:{},side:216,det:0,read:[],star:[],sites:[{name:"career-tetsujin",url:"https://career-tetsujin.jp/"},{name:"Goodfind",url:"https://www.goodfind.jp/"}],home:[["week",1],["claude",1],["mail",1],["tasks",1],["sites",2]]};
 let old;
 try { old = JSON.parse(localStorage.getItem(KEY)) || {}; } catch { old = {}; }
@@ -474,6 +474,29 @@ const isUnread = m => m.unread && !st.read.includes(m.id);
 const mailApi = url => { const u = safeUrl(url); return u && u.protocol==="https:" && u.hostname==="script.google.com" && /^\/(a\/macros\/[^/]+|macros)\/s\/[\w-]+\/exec$/.test(u.pathname) ? u : null; };
 // Claudeが新しく書いた下書きの印（返信のときは、やり取りに付けた「Claude」ラベルで見分ける）
 const CLAUDE_MARK = /^【Claude】/;
+// Claudeがメールから読み取った内容を受け取る下書きの印。1行に1件、項目は「|」で区切る
+//   企業|名前|ログインページのURL
+//   締切|企業|日付|時刻|種類|やること|必要書類|もとのメールのid
+// 下書きのURLは、Googleの中継リンク（google.com/url?q=…）に書き換わることがある
+function realUrl(t) { const u = safeUrl(t), q = u && /^(www\.)?google\.com$/.test(u.hostname) && u.pathname==="/url" && u.searchParams.get("q"); return q ? safeUrl(q) : u; }
+const DATA_MARK = /^【アプリ用データ】/;
+function readData(text) {
+  const out = {companies:[],tasks:[]};
+  for (const line of text.split(/\r?\n/)) { const [k,...f] = line.split("|").map(x => x.trim());
+    if (k==="企業" && f[0]) { const u = realUrl(f[1] || ""); out.companies.push({name:f[0].slice(0,60),url:u && u.protocol==="https:" ? u.href : ""}); }
+    if (k==="締切" && f[4] && /^20\d\d-\d\d-\d\d$/.test(f[1]) && ymd(day(f[1]))===f[1]) { const type = TYPES.includes(f[3]) ? f[3] : "その他", time = /^([01]\d|2[0-3]):[0-5]\d$/.test(f[2]) ? f[2] : "";
+      out.tasks.push({id:`m:${f[0]}|${f[1]}|${type}`,company:f[0].slice(0,60),type,title:f[4].slice(0,120)+(time && `（${time}まで）`),due:f[1],docs:(f[5] || "").slice(0,300),mail:f[6] || "",by:"claude",done:false}); } }
+  return out;
+}
+// 一度入れたものは覚えておき、本人が消したり直したりした後に、また入れない
+function importData(text) {
+  const {companies:cs,tasks} = readData(text), fresh = k => !st.got.includes(k) && st.got.push(k); let n = 0;
+  for (const {name,url} of cs) {
+    if (fresh("企業|"+name)) { if (!st.stage[name]) st.stage[name] = 1; n++; }
+    if (url && Object.hasOwn(st.stage,name) && fresh("ログイン|"+name)) { st.login[name] ||= url; n++; } }
+  for (const t of tasks) if (t.due>=today() && fresh(t.id)) { st.tasks.push(t); n++; }
+  if (n) { save(); syncCompanies(); }
+}
 const fileList = a => (Array.isArray(a) ? a : []).filter(isObj).map(f => ({msg:String(f.msg),part:String(f.part),name:String(f.name),type:String(f.type),size:Number(f.size) || 0}));
 async function fetchMail(c) {
   const u = mailApi(c.url); if (!u) return "URLを確認してください。https://script.google.com/macros/s/…/exec の形です。";
@@ -485,7 +508,8 @@ async function fetchMail(c) {
     if (!Array.isArray(d.threads)) return "Gmail側のスクリプトでエラーが出ました。Apps Script で readMail を実行すると、原因が出ます。";
     const str = v => typeof v==="string" ? v : "";
     gm = {...c,url:u.href,at:Date.now(),me:str(d.me),can:d.can===true,tick:Number(d.tick) || 0,drafts:(Array.isArray(d.drafts) ? d.drafts : []).filter(x => x && x.id && Number.isFinite(x.time)).map(x => ({id:String(x.id),thread:str(x.thread),time:x.time,to:str(x.to),cc:str(x.cc),bcc:str(x.bcc),subject:str(x.subject).replace(CLAUDE_MARK,""),body:str(x.body),html:str(x.html),files:Number(x.files) || 0,list:fileList(x.list),at:Number(x.at) || 0,failed:!!x.failed,claude:!!x.claude || CLAUDE_MARK.test(str(x.subject))})),raw:d.threads.filter(m => m && m.id && Number.isFinite(m.time)).map(m => ({id:String(m.id),thread:str(m.thread),time:m.time,sent:!!m.sent,unread:!!m.unread,bulk:!!m.bulk,from:str(m.from),replyTo:str(m.replyTo),via:str(m.via),subject:str(m.subject),body:str(m.body),to:str(m.to),cc:str(m.cc),count:Number(m.count) || 1,files:fileList(m.files)}))};
-    buildMails(); return saveMail() ? "" : "読み込みましたが、この端末に保存できませんでした。";
+    const data = gm.drafts.filter(x => DATA_MARK.test(x.subject)); gm.drafts = gm.drafts.filter(x => !data.includes(x));
+    buildMails(); data.forEach(x => importData(x.body)); return saveMail() ? "" : "読み込みましたが、この端末に保存できませんでした。";
   } catch { return "つながりませんでした。URLと、デプロイの「アクセスできるユーザー：全員」を確認してください。"; }
 }
 // 送信と下書きの保存。{ok} か {error:理由の文} を返す
@@ -558,6 +582,7 @@ const badge = n => n>0 && el("span",{className:"num","aria-label":`要返信${n}
 // PC では横に並べて開く（Ctrl などを押しながらなら、いつもどおり新しいタブ）
 const siteLink = x => { const u = safeUrl(x.url); return u && el("a",{className:"site",href:u.href,target:"_blank",rel:"noopener noreferrer",title:u.hostname,onclick:e => { if (innerWidth < 900 || e.ctrlKey || e.metaKey || e.shiftKey) return; e.preventDefault(); openBeside(u.href); }},
   el("span",{className:"initial","aria-hidden":"true"},[...x.name][0].toUpperCase()),el("span",{className:"cut"},x.name)); };
+const logins = () => Object.keys(st.login).filter(c => Object.hasOwn(st.stage,c)).map(c => ({name:c,url:st.login[c]}));
 const SITES = [["Goodfind","https://www.goodfind.jp/"],["マイナビ","https://job.mynavi.jp/"],["リクナビ","https://job.rikunabi.com/"],["ワンキャリア","https://www.onecareer.jp/"],["外資就活ドットコム","https://gaishishukatsu.com/"],["就活会議","https://syukatsu-kaigi.jp/"],["OpenWork","https://www.openwork.jp/"],["unistyle","https://unistyleinc.com/"]];
 function addSite(name,url) {
   const u = safeUrl(/^[a-z][a-z\d+.-]*:/i.test(url) ? url : "https://"+url);
@@ -579,7 +604,7 @@ function sideView(view) {
     sec("企業",item("company","","すべて"),...STAGES.flatMap((s,i) => { const cs = companies(false).filter(c => st.stage[c]===i);
       return cs.length ? [el("h3",{},s),el("div",{className:"stage"},cs.map(company))] : []; }),el("button",{type:"button",className:"edit",onclick:() => openAddCompany(false)},"＋ 企業を追加")),
     sec("対策企業",...companies(true).map(company),el("button",{type:"button",className:"edit",onclick:() => openAddCompany(true)},"＋ 対策企業を追加")),
-    el("section",{className:"pc","aria-label":"就活サイト"},el("h2",{},"就活サイト"),st.sites.map(siteLink),el("button",{type:"button",className:"edit",onclick:() => show("sites","all")},"＋ 追加・編集")),
+    el("section",{className:"pc","aria-label":"就活サイト"},el("h2",{},"就活サイト"),st.sites.map(siteLink),logins().length>0 && el("h3",{},"企業のマイページ"),logins().map(siteLink),el("button",{type:"button",className:"edit",onclick:() => show("sites","all")},"＋ 追加・編集")),
     el("button",{type:"button",className:"edit",onclick:() => { ui.side = false; show("move","all"); render(); }},"ほかの端末へ移す"),
     view==="home" && el("button",{type:"button",className:"edit pc",onclick:() => { ui.edit = !ui.edit; render(); }},ui.edit ? "編集を終える" : "ホームを編集")].filter(Boolean);
 }
@@ -834,7 +859,7 @@ function claudeBox(d) {
 }
 const mailSearch = el("input",{type:"search",placeholder:"メールを検索","aria-label":"メールを検索",oninput:e => { ui.q = e.target.value; fillMail(route().kind==="mail" ? route().id : ""); }});
 const taskRow = t => el("div",{className:"row "+kind(t.type)},el("input",{type:"checkbox",checked:t.done,"aria-label":t.title+"を完了にする",onchange:e => { t.done = e.target.checked; save(); render(); }}),
-  el("span",{className:"g"+(t.done ? " done" : "")},[t.company,t.title].filter(Boolean).join(" ")),t.by==="claude" && tag("Claude","a"),tag(t.type),t.due && (t.done ? el("span",{className:"sub"},label(t.due)) : dueTag(t.due)));
+  el("span",{className:"g"+(t.done ? " done" : "")},[t.company,t.title].filter(Boolean).join(" "),t.docs && el("span",{className:"sub",style:"display:block"},"必要書類："+t.docs)),t.by==="claude" && tag("Claude","a"),tag(t.type),t.due && (t.done ? el("span",{className:"sub"},label(t.due)) : dueTag(t.due)));
 
 // 種類の切り替え。もう一度押すと全部に戻る
 const legend = () => el("div",{className:"legend"},TYPES.map(t => el("button",{type:"button",className:"tag "+kind(t),"aria-pressed":String(ui.type===t),onclick:() => { ui.type = ui.type===t ? "" : t; render(); }},t)));
@@ -914,7 +939,7 @@ function nudges() {
     ...gm.drafts.filter(d => d.failed).map(d => ({text:"時間指定の送信ができませんでした。",sub:d.subject || "（件名なし）",open:() => openDraft(d),act:[btn("下書きを見る",() => openDraft(d),"btn main")]})),
     ...inbox().filter(m => m.cat==="reply").map(m => { const n = -daysTo(m.date), draft = hasDraft(m), open = () => show("mail",m.id);
       return {text:`${m.company || m.from}への返信がまだのようです。`,sub:[m.subject,n>0 && `届いてから${n}日`,draft && "書きかけの下書きがあります"].filter(Boolean).join("・"),open,act:[btn(draft ? "下書きを見る" : "メールを見る",open,"btn main"),btn("もう返信した",() => markReplied(m.id))]}; }),
-    ...st.tasks.filter(t => match(t) && t.by==="claude" && !t.done).map(t => ({text:`「${t.title}」をタスクに入れておきました。`,sub:t.due ? label(t.due)+"まで" : "",open:() => go("tasks"),act:[btn("タスクを見る",() => go("tasks"),"btn main"),btn("終わった",() => { t.done = true; save(); render(); })]}))];
+    ...st.tasks.filter(t => match(t) && t.by==="claude" && !t.done).map(t => ({text:`「${t.title}」をタスクに入れておきました。`,sub:[t.company,t.due && label(t.due)+"まで",t.docs && "必要書類："+t.docs].filter(Boolean).join("・"),open:() => go("tasks"),act:[btn("タスクを見る",() => go("tasks"),"btn main"),mails.some(m => m.id===t.mail) && btn("もとのメール",() => show("mail",t.mail)),btn("終わった",() => { t.done = true; save(); render(); })]}))];
 }
 const DUET = "https://claude.ai/duet";
 const rows = (list,f,none) => list.length ? list.map(x => f(x)) : [el("p",{className:"empty"},none)];
@@ -940,16 +965,19 @@ const quickTask = el("form",{className:"quick",onsubmit:e => { e.preventDefault(
 function tasksWidget() {
   const open = st.tasks.filter(t => match(t) && !t.done).sort((a,b) => (a.due||"9").localeCompare(b.due||"9")), soon = add(T,1), week = add(T,7);
   const item = t => el("label",{className:"item"},el("input",{type:"checkbox",className:"ring"+(t.due && t.due<=soon ? " hot" : ""),"aria-label":t.title+"を完了にする",onchange:() => { t.done = true; save(); render(); }}),
-    el("span",{className:"g"},el("span",{className:"t"},t.title),el("span",{className:"s"},[t.company,t.type,t.by==="claude" && "Claudeが追加"].filter(Boolean).join("・"))),t.due && el("span",{className:"due"+(t.due<=soon ? " hot" : "")},dueText(t.due)));
+    el("span",{className:"g"},el("span",{className:"t"},t.title),el("span",{className:"s"},[t.company,t.type,t.by==="claude" && "Claudeが追加"].filter(Boolean).join("・")),t.docs && el("span",{className:"s"},"必要書類："+t.docs)),t.due && el("span",{className:"due"+(t.due<=soon ? " hot" : "")},dueText(t.due)));
   const groups = [["明日まで",t => t.due && t.due<=soon],["1週間以内",t => t.due>soon && t.due<=week],["その先",t => !t.due || t.due>week]];
   return [...(open.length ? groups.flatMap(([name,f]) => { const ts = open.filter(f); return ts.length ? [el("h3",{},name,el("span",{className:"count"},String(ts.length))),...ts.map(item)] : []; }) : [allDone("残っているタスクはありません")]),quickTask];
 }
 function deadlineWidget() {
   const list = upcoming().filter(e => !e.cont && e.type!==DAILY && (["ES","適性検査"].includes(e.type) || /締切|〆切/.test(e.title)));
+  // 期限つきのタスクも、同じ並びに入れる
+  list.push(...st.tasks.filter(t => match(t) && !t.done && t.due && t.due>=T).map(t => ({task:true,company:t.company,type:t.type,title:t.title,date:t.due,start:"",docs:t.docs})));
+  list.sort((a,b) => (a.date+(a.start || "")).localeCompare(b.date+(b.start || "")));
   if (!list.length) return [allDone("近い締切はありません")];
   return list.slice(0,12).map((e,i) => { const n = daysTo(e.date), guess = /（[^）]*見込み[^）]*）/.test(e.title), title = full(e).replace(/（見込み）|・見込み(?=）)/g,"");
-    return el("button",{type:"button",className:"dl "+kind(e.type)+(i ? "" : " first")+(n<=7 ? " hot" : ""),onclick:() => show("events",e.id)},el("span",{className:"days"},n ? "あと" : "",el("b",{},n ? String(n) : "今日"),n ? "日" : ""),
-      el("span",{className:"g"},el("span",{className:"t"},title),el("span",{className:"s"},`${label(e.date)} ${e.start}${guess ? "　見込み" : ""}`))); });
+    return el("button",{type:"button",className:"dl "+kind(e.type)+(i ? "" : " first")+(n<=7 ? " hot" : ""),onclick:() => e.task ? go("tasks") : show("events",e.id)},el("span",{className:"days"},n ? "あと" : "",el("b",{},n ? String(n) : "今日"),n ? "日" : ""),
+      el("span",{className:"g"},el("span",{className:"t"},title),el("span",{className:"s"},`${label(e.date)} ${e.start}${guess ? "　見込み" : ""}${e.docs ? "　必要書類："+e.docs : ""}`))); });
 }
 function claudeWidget() {
   const [first,...rest] = nudges();
@@ -965,7 +993,7 @@ function pipeWidget() {
 const WIDGETS = {
   week:["予定カレンダー","events",() => [calendar()]],
   claude:["Claudeから","",claudeWidget],
-  sites:["就活サイト","",() => [el("div",{className:"tiles"},st.sites.map(x => { const a = siteLink(x); if (a) { a.className = "tile"; a.firstChild.replaceWith(face(x.name)); } return a; }),el("button",{type:"button",className:"tile",onclick:() => show("sites","all")},el("span",{className:"face plus-face","aria-hidden":"true"},"＋"),"追加・編集"))]],
+  sites:["就活サイト","",() => [el("div",{className:"tiles"},[...st.sites,...logins()].map(x => { const a = siteLink(x); if (a) { a.className = "tile"; a.firstChild.replaceWith(face(x.name)); } return a; }),el("button",{type:"button",className:"tile",onclick:() => show("sites","all")},el("span",{className:"face plus-face","aria-hidden":"true"},"＋"),"追加・編集"))]],
   deadline:["締切まで","events",deadlineWidget],
   mail:["メール","mail",mailWidget],
   tasks:["タスク","tasks",tasksWidget],
@@ -1106,6 +1134,13 @@ function linkify(s) {
   }
   return [...out,s.slice(at)];
 }
+function loginView(c) {
+  const url = Object.hasOwn(st.login,c) ? st.login[c] : "", err = el("p",{className:"err",role:"alert"});
+  return [url ? siteLink({name:c+" マイページ",url}) : el("p",{className:"sub"},"まだありません。案内のメールが届いたら入ります。"),
+    el("details",{className:"note"},el("summary",{},url ? "URLを直す" : "自分で入れる"),el("form",{onsubmit:e => { e.preventDefault(); const v = e.target.elements.url.value.trim(), u = safeUrl(v);
+        if (v && !u) { err.textContent = "URLは https:// から入れてください。"; return; } if (v) st.login[c] = u.href; else delete st.login[c]; save(); render(); }},
+      el("label",{},"マイページのURL（IDとパスワードは入れません）",el("input",{name:"url",value:url,inputMode:"url",autocomplete:"off",placeholder:"https://"})),err,el("button",{className:"btn main"},"保存")))];
+}
 function noteView(c) {
   const t = Object.hasOwn(st.notes,c) && typeof st.notes[c]==="string" ? st.notes[c] : "";
   if (!t) return [el("p",{className:"sub"},"まだ入っていません。"),btn("企業研究のファイルから入れる",() => show("move","all"))];
@@ -1208,8 +1243,8 @@ const details = {
     const ev = events.filter(e => e.company===c), ms = mails.filter(m => m.company===c), ts = st.tasks.filter(t => t.company===c);
     const sel = el("select",{onchange:e => { st.stage[c] = Number(e.target.value); save(); render(); }},STAGES.map((s,i) => el("option",{value:String(i),selected:st.stage[c]===i},s)));
     const check = el("input",{type:"checkbox",checked:isPractice(c),onchange:e => { st.practice = e.target.checked ? [...st.practice,c] : st.practice.filter(x => x!==c); save(); render(); }});
-    return [el("h2",{},c," ",isPractice(c) && tag("対策企業")),el("label",{},"選考の段階",sel),el("label",{className:"check"},check,"対策企業（面接・GDの練習用）にする"),el("h3",{},"企業研究"),...noteView(c),el("h3",{},"予定"),ev.map(e => eventRow(e)),el("h3",{},"メール"),ms.map(m => mailRow(m)),el("h3",{},"タスク"),ts.map(taskRow),
-      el("div",{className:"btns"},btn("一覧から外す",() => { if (!confirm(`${c}を企業の一覧から外しますか？予定・メール・タスクは残ります。`)) return; delete st.stage[c]; st.practice = st.practice.filter(x => x!==c); if (ui.company===c) ui.company = ""; save(); syncCompanies(); show(); }))];
+    return [el("h2",{},c," ",isPractice(c) && tag("対策企業")),el("label",{},"選考の段階",sel),el("label",{className:"check"},check,"対策企業（面接・GDの練習用）にする"),el("h3",{},"ログインページ"),...loginView(c),el("h3",{},"企業研究"),...noteView(c),el("h3",{},"予定"),ev.map(e => eventRow(e)),el("h3",{},"メール"),ms.map(m => mailRow(m)),el("h3",{},"タスク"),ts.map(taskRow),
+      el("div",{className:"btns"},btn("一覧から外す",() => { if (!confirm(`${c}を企業の一覧から外しますか？予定・メール・タスクは残ります。`)) return; delete st.stage[c]; delete st.login[c]; st.practice = st.practice.filter(x => x!==c); if (ui.company===c) ui.company = ""; save(); syncCompanies(); show(); }))];
   }
 };
 function editForm(e,m) {
@@ -1316,6 +1351,8 @@ buildEvents(); buildMails();
 const was = gm; gm = {...gm,me:"me.job@gmail.com"}; const ra = (subject,body,name = "") => replyAddr({subject,body,name,from:"me@gmail.com",replyTo:"me@gmail.com"});
   console.assert(ra("Fwd: x","---- Forwarded ----\nFrom: 採用 <saiyo@corp.co.jp>\nTo: <me@gmail.com>\n")==="saiyo@corp.co.jp" && ra("Fwd: x","From: 私 <me@gmail.com>\nTo: <me.job@gmail.com>\n---\nFrom: 採用 <saiyo@corp.co.jp>")==="saiyo@corp.co.jp" && ra("Fwd: x","> 差出人: 私 <me@gmail.com>\r\n> 宛先: Kaori <k@corp.jp>\r\n")==="k@corp.jp" && ra("Fwd: x","差出人: 山田 <me@gmail.com>\n宛先: me.job@mail.com\n差出人: 山 田 <s1@u.ac.jp>\n宛先: \"O, A\" <o@corp.jp>")==="o@corp.jp" && ra("x","")==="me@gmail.com","返信の宛先"); gm = was;
   console.assert(!badAddr("a@b.jp, c@d.jp") && !badAddr("O, A <o@corp.jp>, x@y.jp") && !badAddr("ａ＠b.jp") && badAddr("a@b.jp, tanaka") && badAddr("a@b") && badAddr("a@b.jp, x@corp"),"アドレスの間違い");
+  const dt = readData("就活\n企業|A社|https://a.jp/login\n企業|B社|javascript:alert(1)\n企業|C社|https://www.google.com/url?q=https://c.jp/l?a%3D1&sa=E\n締切|A社|2027-01-15|17:00|ES|ESを出す|履歴書、成績証明書|m1\n締切|A社|2027-02-31||ES|x||\n締切|A社|||ES|x||");
+  console.assert(dt.companies.length===3 && dt.companies[2].url==="https://c.jp/l?a=1" && dt.companies[0].url==="https://a.jp/login" && dt.companies[1].url==="" && dt.tasks.length===1 && dt.tasks[0].title==="ESを出す（17:00まで）" && dt.tasks[0].docs==="履歴書、成績証明書","Claudeのデータの読み取り");
   const pl = h => plainOf(cleanHtml(h));
   console.assert(pl('a<div><br></div><div>b</div>')==="a\n\nb" && pl('<div>a<br>b</div><ul><li>c</li></ul><ol><li>d</li><li><a href="https://a.jp/">e</a></li></ol>')==="a\nb\n・c\n1. d\n2. e (https://a.jp/)","飾りのない文");
   const ch = (h,o) => el("div",{},cleanHtml(h,o)).innerHTML;
