@@ -225,7 +225,7 @@ body{font-size:15px}
 <div id="app"><nav id="nav" aria-label="メニュー"></nav><button type="button" id="shade" aria-label="絞り込みを閉じる"></button><aside id="side" aria-label="絞り込み"></aside><button type="button" id="grip"></button><header id="head"></header><main id="view"></main><aside id="detail" aria-label="詳細"></aside></div>
 <script>
 "use strict";
-// 予定は自作カレンダー、メールはGmailから読むだけ（どちらも書き込まない）。入力した内容はこの端末の localStorage にだけ保存する
+// 予定は自作カレンダーから読むだけ。メールはGmailから読み、送信と下書きの保存は本人がボタンを押したときだけ。ほかに入力した内容はこの端末の localStorage にだけ保存する
 const KEY = "shukatsu";
 const TABS = [["home","ホーム"],["events","予定"],["mail","メール"],["tasks","タスク"],["companies","企業"]];
 const DAILY = "普段";
@@ -233,6 +233,7 @@ const TYPES = ["面接","ES","説明会","適性検査","その他"];
 const STAGES = ["気になる","ES・適性検査","面談・面接","結果待ち"];
 const WD = "日月火水木金土";
 const MAIL_CATS = {reply:"要返信",wait:"返信待ち",date:"日程・締切",info:"お知らせ",done:"完了"};
+const DRAFT_CATS = {dclaude:"Claudeの下書き",dme:"自分の下書き"};
 const pad = n => String(n).padStart(2,"0");
 const ymd = d => `${d.getFullYear()}-${pad(d.getMonth()+1)}-${pad(d.getDate())}`;
 const day = s => { const [y,m,d] = s.split("-").map(Number); return new Date(y,m-1,d); };
@@ -287,7 +288,7 @@ function holidaysOf(y) {
 const holidayName = (date) => holidaysOf(Number(date.slice(0, 4)))[date] || "";
 
 let events = [], mails = [];
-const seed = {
+const seed = {hide:[],
   meet:{},tasks:[],stage:{},practice:[],
   drafts:{},notes:{},cats:{},side:216,read:[],star:[],sites:[{name:"career-tetsujin",url:"https://career-tetsujin.jp/"},{name:"Goodfind",url:"https://www.goodfind.jp/"}],home:[["week",1],["claude",1],["mail",1],["tasks",1],["sites",2]]};
 let old;
@@ -345,16 +346,48 @@ const isDate = s => /^\d{4}-\d{2}-\d{2}$/.test(s);
 const isJob = e => e.cal==="job" || String(e.color).toLowerCase()==="#8a63b8";
 const guessType = t => /適性|SPI|玉手箱|テストセンター|webテスト/i.test(t) ? "適性検査" : /面接|面談|グループディスカッション|\bGD\b/.test(t) ? "面接" : /\bES\b|エントリーシート/.test(t) ? "ES" : /説明会|セミナー/.test(t) ? "説明会" : "その他";
 function buildEvents() {
-  if (!cal.raw) { events = []; return; }
   // shortcut: 3か月前から13か月先までだけ広げる。もっと先を見たくなったら、表示中の月から計算する
   const from = add(T,-92), to = add(T,400), names = Object.keys(st.stage).sort((a,b) => b.length-a.length); events = [];
-  for (const e of cal.raw) {
+  for (const e of cal.raw || []) {
     const job = isJob(e), span = isDate(e.endDate) && e.endDate>e.date ? Math.min(60,daysApart(e.date,e.endDate)) : 0;
     const base = {title:e.title || "（無題）",company:job && names.find(c => e.title.includes(c)) || "",type:job ? guessType(e.title) : DAILY,note:e.memo};
     const put = (d,id) => { for (let k = 0; k <= span; k++) events.push({...base,id,date:add(d,k),start:k ? "" : e.start,end:span ? "" : e.end,until:span ? add(d,span) : "",cont:k>0}); };
     if (!e.repeat) { if (e.date<=to && add(e.date,span)>=from) put(e.date,e.id); continue; }
     for (let d = add(from,-span); d<=to; d = add(d,1)) if (occurrenceIndex(e,d)>=0 && !e.exdates.includes(d)) put(d,`${e.id}@${d}`);
   }
+  // メールで見つけた予定は、同じ日時の予定がまだないときだけ足す
+  for (const m of mails) { const x = m.slot, id = x && `mail-${m.thread}-${x.date}-${x.start.replace(":","")}`;
+    if (x && !st.hide.includes(id) && !events.some(e => sameSlot(e,x))) events.push({id,mail:m.id,title:`${m.company || slotName(m)} ${x.type}`,company:m.company,type:x.type,date:x.date,start:x.start,end:x.end,until:"",note:""}); }
+}
+const sameSlot = (e,x) => e.date===x.date && e.start===x.start;
+const slotName = m => [...m.subject.matchAll(/【([^】]{2,30})】/g)].map(x => x[1]).find(x => !/重要|至急|再送|案内|お知らせ|連絡|日程|面接|選考|確認/.test(x)) || m.from;
+// メールの文から、面接・説明会・適性検査の日時を1つ探す。候補がいくつもあるとき、締切、過ぎた日時は出さない
+// shortcut: 「1月21日 9:05」のような書き方だけ読む。読めない書き方が続いたら形を足す
+function mailSlot(m) {
+  if (m.bulk || /中止|延期|キャンセル/.test(m.subject)) return null;
+  const levels = [];
+  for (const line of m.body.split(/\r?\n/)) { const q = line.match(/^[>\s]*/)[0], n = q.split(">").length-1; levels[n] = (levels[n] || "")+line.slice(q.length)+"\n"; }
+  const re = /(?<![\d\/])(?:(20\d\d)\s*[年\/.-]\s*)?(\d{1,2})\s*[月\/]\s*(\d{1,2})(?!\d)\s*日?\s*(?:\([^)\n]{1,6}\))?\s*(?:(?:開始)?時[間刻]\s*:?\s*)?(午前|午後)?\s*(\d{1,2})\s*[:時]\s*(\d{2})?分?(?:\s*(?:[~〜\-–―ー]|から)\s*(午前|午後)?\s*(\d{1,2})\s*[:時]\s*(\d{2})?分?)?/g;
+  const hm = (ap,h,mi) => { h = +h+(ap==="午後" && +h<12 ? 12 : 0); mi = +(mi || 0); return h<24 && mi<60 ? `${String(h).padStart(2,"0")}:${String(mi).padStart(2,"0")}` : ""; };
+  const found = levels.map(raw => { const t = (raw || "").normalize("NFKC"), out = [];
+    for (const x of t.matchAll(re)) {
+      const before = t.slice(Math.max(0,x.index-80),x.index), after = t.slice(x.index+x[0].length,x.index+x[0].length+12);
+      if (/(締切|〆切|期限|受付|期間|提出)[^\n]{0,12}$/.test(before) || /^\s*(まで|締切|〆|必着|[~〜\-–]\s*\d{1,2}\s*[月\/])/.test(after)) continue;
+      const md = `${x[2].padStart(2,"0")}-${x[3].padStart(2,"0")}`, y = x[1] || +m.date.slice(0,4)+(md<m.date.slice(5) ? 1 : 0), date = `${y}-${md}`, start = hm(x[4],x[5],x[6]);
+      if (!start || !isDate(date) || ymd(day(date))!==date || date<m.date || daysApart(m.date,date)>200) continue;
+      const type = [guessType(before.split("\n").slice(-3).join(" ")+after),guessType(m.subject)].find(k => ["面接","説明会","適性検査"].includes(k)); if (!type) continue;
+      out.push({date,start,end:x[8] ? hm(x[7] || x[4],x[8],x[9]) : "",type});
+    } return out; });
+  // 返信のたびに古い日時が引用されるので、引用のいちばん浅いところを正しいものとする
+  const top = found.find(x => x?.length); if (!top || top.some(x => !sameSlot(x,top[0]))) return null;
+  return {...top[0],end:found.flat().find(x => sameSlot(x,top[0]) && x.end)?.end || ""};
+}
+// 会議の情報：自分で入れたもの → カレンダーのメモ → 同じ日時のメール、の順に使う
+function meetOf(e) {
+  if (st.meet[e.id]) return {m:st.meet[e.id],from:""};
+  const note = parseMeeting(e.note || ""); if (note) return {m:note,from:"カレンダーのメモから"};
+  const mail = mails.find(m => e.mail ? m.id===e.mail : m.slot && sameSlot(m.slot,e)), p = mail && parseMeeting(mail.body);
+  return {m:p || null,from:p ? "メールから" : "",mail};
 }
 const CAL_ERR = {401:"トークンが正しくないか、期限切れです。",403:"トークンの権限が足りません（Contents を Read-only にしてください）。",404:"データが見つかりません。トークンで calendar-data を選んだか確認してください。"};
 // 失敗したときは前に読み込んだ予定を残し、理由の文を返す
@@ -368,9 +401,9 @@ async function fetchCalendar(c) {
     buildEvents(); return saveCal() ? "" : "読み込みましたが、この端末に保存できませんでした。";
   } catch { return "通信できませんでした。ネットワークを確認してください。"; }
 }
-// ===== Gmailとの接続（gmail/gmail-read.gs が返すものを読むだけ） =====
+// ===== Gmailとの接続（gmail/gmail-read.gs を通す） =====
 const MAIL_KEY = "shukatsu-mail";
-let gm = {url:"",key:"",at:0,me:"",raw:null};
+let gm = {url:"",key:"",at:0,me:"",can:false,drafts:[],raw:null};
 try { gm = {...gm,...JSON.parse(localStorage.getItem(MAIL_KEY))}; } catch {}
 // 件名と本文の言葉から分ける。外れたときは、メールの画面で直せる
 const ASKS = /ご?返信(を|くだ|いただ|願|の(ほど|程))|ご?返答|ご?回答(を|くだ|いただ|願)|お知らせください|お聞かせください|ご都合|いかがでしょうか|ご連絡(を(お願い|お待ち)|ください|いただけ)/;
@@ -379,13 +412,15 @@ const guessCat = m => m.sent ? "wait" : !m.bulk && !/no-?reply|do-?not-?reply/i.
 function buildMails() {
   const names = Object.keys(st.stage).sort((a,b) => b.length-a.length);
   mails = (gm.raw || []).map(m => { const [,name,addr] = m.from.match(/^\s*"?([^"<]*?)"?\s*<([^>]*)>/) || [,"",m.from], from = name || addr || "（差出人なし）", all = `${m.from} ${m.subject} ${m.body}`;
-    return {id:m.id,thread:m.thread,from,addr,subject:m.subject || "（件名なし）",body:m.body,date:ymd(new Date(m.time)),unread:m.unread,company:names.find(c => all.includes(c)) || "",type:guessType(m.subject),cat:Object.hasOwn(st.cats,m.id) ? st.cats[m.id] : guessCat(m)}; });
+    return {id:m.id,thread:m.thread,from,addr,replyTo:m.replyTo || m.from,subject:m.subject || "（件名なし）",body:m.body,date:ymd(new Date(m.time)),unread:m.unread,bulk:m.bulk,company:names.find(c => all.includes(c)) || "",type:guessType(m.subject),cat:Object.hasOwn(st.cats,m.id) ? st.cats[m.id] : guessCat(m)}; });
+  for (const m of mails) m.slot = mailSlot(m);
+  buildEvents();
 }
 const isUnread = m => m.unread && !st.read.includes(m.id);
+// ほかのサイトに合言葉を送らない
+const mailApi = url => { const u = safeUrl(url); return u && u.protocol==="https:" && u.hostname==="script.google.com" && /^\/(a\/macros\/[^/]+|macros)\/s\/[\w-]+\/exec$/.test(u.pathname) ? u : null; };
 async function fetchMail(c) {
-  const u = safeUrl(c.url);
-  // ほかのサイトに合言葉を送らない
-  if (!u || u.protocol!=="https:" || u.hostname!=="script.google.com" || !/^\/(a\/macros\/[^/]+|macros)\/s\/[\w-]+\/exec$/.test(u.pathname)) return "URLを確認してください。https://script.google.com/macros/s/…/exec の形です。";
+  const u = mailApi(c.url); if (!u) return "URLを確認してください。https://script.google.com/macros/s/…/exec の形です。";
   try {
     const r = await fetch(u.href,{method:"POST",cache:"no-store",body:JSON.stringify({key:c.key})});
     if (!r.ok) return `読み込めませんでした（${r.status}）。`;
@@ -393,9 +428,18 @@ async function fetchMail(c) {
     if (d.error==="key") return "合言葉が違います。";
     if (!Array.isArray(d.threads)) return "Gmail側のスクリプトでエラーが出ました。Apps Script で readMail を実行すると、原因が出ます。";
     const str = v => typeof v==="string" ? v : "";
-    gm = {...c,url:u.href,at:Date.now(),me:str(d.me),raw:d.threads.filter(m => m && m.id && Number.isFinite(m.time)).map(m => ({id:String(m.id),thread:str(m.thread),time:m.time,sent:!!m.sent,unread:!!m.unread,bulk:!!m.bulk,from:str(m.from),subject:str(m.subject),body:str(m.body)}))};
+    gm = {...c,url:u.href,at:Date.now(),me:str(d.me),can:d.can===true,drafts:(Array.isArray(d.drafts) ? d.drafts : []).filter(x => x && x.id && Number.isFinite(x.time)).map(x => ({id:String(x.id),thread:str(x.thread),time:x.time,to:str(x.to),cc:str(x.cc),subject:str(x.subject),body:str(x.body),files:Number(x.files) || 0,claude:!!x.claude})),raw:d.threads.filter(m => m && m.id && Number.isFinite(m.time)).map(m => ({id:String(m.id),thread:str(m.thread),time:m.time,sent:!!m.sent,unread:!!m.unread,bulk:!!m.bulk,from:str(m.from),replyTo:str(m.replyTo),subject:str(m.subject),body:str(m.body)}))};
     buildMails(); return saveMail() ? "" : "読み込みましたが、この端末に保存できませんでした。";
   } catch { return "つながりませんでした。URLと、デプロイの「アクセスできるユーザー：全員」を確認してください。"; }
+}
+// 送信と下書きの保存。{ok} か {error:理由の文} を返す
+const WRITE_ERR = {key:"合言葉が違います。",address:"宛先か本文を確認してください。宛先はメールアドレスだけを、カンマで区切って入れます。",limit:"今日送れる数（30通）を超えました。Gmailから送ってください。",draft:"この下書きは、Gmailで消されたか、もう送られています。Gmailの送信済みを確認してください。"};
+async function writeMail(op,d) {
+  const u = mailApi(gm.url); if (!u) return {error:"Gmailとの接続を確認してください。"};
+  try {
+    const r = await fetch(u.href,{method:"POST",cache:"no-store",body:JSON.stringify({key:gm.key,op,...d})}), x = await r.json();
+    return x.ok===true ? x : {code:x.error,error:WRITE_ERR[x.error] || "Gmail側でエラーが出ました。Gmailの送信済みを確認してから、もう一度押してください。"};
+  } catch { return {error:"通信が切れて、結果が分かりません。もう一度押してください（同じメールが二重に届くことはありません）。"}; }
 }
 const saveMail = () => { try { localStorage.setItem(MAIL_KEY,JSON.stringify(gm)); return true; } catch { return false; } };
 const gmailUrl = m => `https://mail.google.com/mail/?authuser=${encodeURIComponent(gm.me)}#all/${encodeURIComponent(m.thread)}`;
@@ -426,7 +470,7 @@ function parseMeeting(text) {
   const on = (u,h) => u.hostname === h || u.hostname.endsWith("."+h);
   const url = urls.find(u => ["zoom.us","teams.microsoft.com","teams.live.com","meet.google.com"].some(h => on(u,h)));
   if (!url) return null;
-  const mid = text.match(/(?:ミーティング|会議|Meeting)\s*ID\s*[:：]?\s*(\d[\d ]{7,}\d)/i);
+  const mid = text.match(/(?:ミーティング|会議|Meeting)\s*ID\s*[:：]?\s*(\d[\d ]{7,}\d)/i) || url.pathname.match(/^\/(?:meet|j)\/(\d{9,})/);
   const pass = text.match(/(?:パスコード|パスワード|Passcode)\s*[:：]\s*(\S+)/i);
   return {form:"オンライン",url:url.href,mid:mid ? mid[1] : "",pass:pass ? pass[1] : ""};
 }
@@ -482,27 +526,86 @@ function sideView(view) {
     view==="home" && el("button",{type:"button",className:"edit pc",onclick:() => { ui.edit = !ui.edit; render(); }},ui.edit ? "編集を終える" : "ホームを編集")].filter(Boolean);
 }
 function headView(view) {
-  const on = [ui.company,ui.type,view==="mail" && MAIL_CATS[ui.cat]].filter(Boolean);
+  const on = [ui.company,ui.type,view==="mail" && (MAIL_CATS[ui.cat] || DRAFT_CATS[ui.cat])].filter(Boolean);
   return [btn("絞り込み",() => { ui.side = true; render(); },"btn phone"),view!=="home" && el("h1",{className:"cut"},TABS.find(t => t[0]===view)[1]),
     on.length>0 && el("span",{className:"tag cut"},on.join("・")),on.length>0 && el("button",{type:"button",className:"more",onclick:() => { ui.company = ui.type = ui.cat = ""; render(); }},"解除"),el("span",{className:"g"}),
     view==="home" && btn(ui.edit ? "完了" : "編集",() => { ui.edit = !ui.edit; render(); },ui.edit ? "btn main" : "btn")].filter(Boolean);
 }
 const row = (tab,x,sel,...kids) => el("button",{type:"button",className:`row ${kind(x.type)}`+(sel===x.id ? " sel" : ""),onclick:() => show(tab,x.id)},...kids);
 const dueTag = d => { const n = daysTo(d); return tag(n<0 ? `${-n}日超過` : n===0 ? "今日" : `あと${n}日`,n<=2 ? "r" : ""); };
-const eventRow = (e,sel) => { const m = st.meet[e.id], more = m && (m.form==="対面" ? m.place : m.mid ? `ID ${m.mid}` : m.form);
-  return row("events",e,sel,el("span",{className:"dot"}),el("span",{className:"when"},`${label(e.date)} ${e.start || "終日"}`),el("span",{className:"g"},full(e),more && el("span",{className:"sub"},"　"+more)),tag(e.type)); };
+const eventRow = (e,sel) => { const m = meetOf(e).m, more = m && (m.form==="対面" ? m.place : m.mid ? `ID ${m.mid}` : m.form);
+  return row("events",e,sel,el("span",{className:"dot"}),el("span",{className:"when"},`${label(e.date)} ${e.start || "終日"}`),el("span",{className:"g"},full(e),more && el("span",{className:"sub"},"　"+more),e.mail && el("span",{className:"sub"},"　メールから")),tag(e.type)); };
 // Gmail と同じ並び：星・差出人・件名と本文の書き出し・分類・日付。未読は太字
 const mailRow = (m,sel) => { const star = st.star.includes(m.id), unread = isUnread(m);
   return el("div",{className:`row mail${sel===m.id ? " sel" : ""}${unread ? " unread" : ""}`},
     el("button",{type:"button",className:"star","aria-pressed":String(star),"aria-label":`${m.subject}にスターを付ける`,onclick:() => { st.star = star ? st.star.filter(x => x!==m.id) : [...st.star,m.id]; save(); render(); }},star ? "★" : "☆"),
     el("button",{type:"button",className:"mopen",onclick:() => { if (unread) { st.read.push(m.id); save(); } show("mail",m.id); }},
-      el("span",{className:"from cut"},m.from,unread && el("span",{className:"sr"},"（未読）")),el("span",{className:"g cut"},el("span",{className:"subj"},m.subject),el("span",{className:"snip"}," - "+m.body.replace(/\s+/g," "))),tag(MAIL_CATS[m.cat],m.cat==="reply" ? "a" : "n"),el("span",{className:"sub date"},m.date===T ? "今日" : label(m.date)))); };
+      el("span",{className:"from cut"},m.from,unread && el("span",{className:"sr"},"（未読）")),el("span",{className:"g cut"},el("span",{className:"subj"},m.subject),el("span",{className:"snip"}," - "+m.body.replace(/\[([^\[\]\n]+)\]\(https?:[^\s()]+\)/g,"$1").replace(/\s+/g," "))),tag(MAIL_CATS[m.cat],m.cat==="reply" ? "a" : "n"),el("span",{className:"sub date"},m.date===T ? "今日" : label(m.date)))); };
 const inbox = () => mails.filter(match);
 // 1回だけ作って使い回す。検索では一覧だけ描き直す（日本語の変換を途中で切らないため）
 const mailList = el("div");
 function fillMail(id) {
+  if (Object.hasOwn(DRAFT_CATS,ui.cat)) {
+    const q = ui.q.trim().toLowerCase(), list = (ui.cat==="dclaude" ? claudeDrafts() : myDrafts()).filter(d => !q || `${d.to} ${d.subject} ${d.body}`.toLowerCase().includes(q));
+    mailList.replaceChildren(...(list.length ? list.map(draftRow) : [el("p",{className:"empty"},ui.cat==="dclaude" ? "Claudeが書いた下書きはありません。" : "自分の下書きはありません。")])); return;
+  }
   const q = ui.q.trim().toLowerCase(), shown = inbox().filter(m => (!ui.cat || m.cat===ui.cat) && (!q || `${m.from} ${m.subject} ${m.body}`.toLowerCase().includes(q)));
   mailList.replaceChildren(...(shown.length ? shown.map(m => mailRow(m,id)) : [el("p",{className:"empty"},gm.raw ? "この条件のメールはありません。" : "まだGmailとつながっていません。")]));
+}
+// ===== 下書き：Claudeが書いたもの（Gmailの「Claude」ラベル）と、自分が書いたもの（Gmailか、この端末の書きかけ） =====
+const claudeDrafts = () => gm.drafts.filter(d => d.claude);
+const localDraft = key => { const d = Object.hasOwn(st.drafts,key) ? st.drafts[key] : null; return typeof d==="string" ? (d && {body:d}) : d; };
+const hasDraft = m => !!(localDraft(m.thread)?.body || localDraft(m.id)?.body || gm.drafts.some(d => d.thread===m.thread));
+function myDrafts() {
+  const local = Object.keys(st.drafts).map(key => ({key,...localDraft(key)})).filter(d => d.body).map(d => { const m = mails.find(x => x.thread===d.key || x.id===d.key);
+    return {to:m?.from || "",subject:m?.subject || "",...d,local:true,open:() => m ? show("mail",m.id) : d.key.startsWith("d-") ? show("draft",d.key.slice(2)) : show("compose","new")}; });
+  return [...local,...gm.drafts.filter(d => !d.claude && !local.some(x => x.draft===d.id)).map(d => ({...d,open:() => openDraft(d)}))];
+}
+const openDraft = d => { const m = !d.claude && !d.files && mails.find(x => x.thread===d.thread); m ? show("mail",m.id) : show("draft",d.id); };
+const draftRow = d => el("button",{type:"button",className:"row",onclick:d.open || (() => openDraft(d))},el("span",{className:"from cut"},d.to ? "宛先: "+d.to : "宛先なし"),el("span",{className:"g cut"},el("span",{className:"subj"},d.subject || "（件名なし）"),el("span",{className:"snip"}," - "+d.body.replace(/\s+/g," "))),
+  tag(d.claude ? "Claude" : d.local ? "この端末だけ" : "自分",d.claude ? "a" : "n"),d.time>0 && el("span",{className:"sub date"},label(ymd(new Date(d.time)))));
+const bareAddr = s => [...new Set((s.match(/[^\s@<>,;:"()\\]+@[^\s@<>,;:"()\\]+\.[A-Za-z]{2,}/g) || []))].join(", ");
+// 手で転送したメールは差出人が自分になるので、本文に残っている元の差出人を宛先にする
+function replyAddr(m) {
+  const was = /^(fwd?|転送):/i.test(m.subject) && m.body.match(/^[>\s]*(?:差出人|送信者|From)\s*[:：](.+(?:\n.+)?)/im);
+  return (was && bareAddr(was[1]).split(", ")[0]) || bareAddr(m.replyTo);
+}
+let writing = false;
+function compose(key,base) {
+  const d = {to:"",cc:"",subject:"",body:"",...base,...localDraft(key)}, inp = (name,text,o = {}) => el("input",{name,value:d[name],autocomplete:"off","aria-label":text,oninput:keep,...o});
+  function keep() { for (const k of ["to","cc","subject","body"]) d[k] = f.elements[k].value; st.drafts[key] = {to:d.to,cc:d.cc,subject:d.subject,body:d.body,...(d.draft && {draft:d.draft}),...(d.rid && {rid:d.rid})}; save(); }
+  const err = el("p",{className:"err",role:"alert"});
+  const data = () => ({to:bareAddr(d.to),cc:bareAddr(d.cc),subject:d.subject.trim(),body:d.body,reply:base.reply || "",draft:d.draft || ""});
+  const forget = () => { delete st.drafts[key]; if (base.reply) delete st.drafts[base.reply]; save(); };
+  async function run(b,op) {
+    if (writing) return; keep(); const x = data();
+    if (op==="send") {
+      if (!x.to || !x.body.trim()) { err.textContent = "宛先と本文を入れてください。"; return; }
+      if (!confirm(`このメールを送信しますか？取り消せません。\n\n宛先: ${x.to}${x.cc ? `\nCc: ${x.cc}` : ""}\n件名: ${x.subject || "（なし）"}\n差出人: ${gm.me}`)) return;
+      if (!d.rid) { d.rid = crypto.randomUUID(); keep(); } x.rid = d.rid;
+    }
+    writing = true; const was = b.textContent; b.disabled = true; b.textContent = op==="send" ? "送信中…" : "保存中…"; err.textContent = "";
+    const r = await writeMail(op,x); writing = false; b.disabled = false; b.textContent = was;
+    if (r.code==="draft") { delete d.draft; gm.drafts = gm.drafts.filter(y => y.id!==x.draft); saveMail(); }
+    if (r.again) { delete d.rid; keep(); err.textContent = "前に押した分が、もう送られていました。今の文は送っていません。"; return; }
+    if (!r.ok) { keep(); err.textContent = r.error; return; }
+    forget(); gm.drafts = gm.drafts.filter(y => y.id!==x.draft);
+    if (op==="draft") gm.drafts.unshift({id:String(r.draft),thread:base.thread || "",time:Date.now(),to:x.to,cc:x.cc,subject:x.subject,body:x.body,files:0,claude:false});
+    saveMail(); if (op==="draft") { ui.cat = "dme"; } show(); render(); alert(op==="send" ? "送信しました。" : "Gmailの下書きに保存しました。");
+    fetchMail(gm).then(e => { if (!e && !dirty && !document.activeElement.matches("input,textarea,select")) render(); });
+  }
+  const f = el("form",{className:"box",onsubmit:e => { e.preventDefault(); run(e.submitter,"send"); }},el("label",{},"宛先",inp("to","宛先",{inputMode:"email"})),el("label",{},"Cc（なくてもよい）",inp("cc","Cc",{inputMode:"email"})),el("label",{},"件名",inp("subject","件名")),
+    el("label",{},"本文",el("textarea",{name:"body",value:d.body,rows:10,oninput:keep})),err,
+    el("div",{className:"btns"},gm.can && el("button",{className:"btn main"},"送信"),gm.can && btn("下書きに保存",e => run(e.target,"draft")),btn("本文をコピー",e => copy(f.elements.body.value,e.target)),localDraft(key) && btn("書きかけを消す",() => { if (confirm("この端末の書きかけを消しますか？Gmailに保存した下書きは残ります。")) { forget(); render(); } })),
+    el("p",{className:"sub"},gm.can ? `${gm.me} から送ります。書きかけはこの端末に自動で残り、「下書きに保存」でGmailにも入ります。` : "送信と下書きの保存は、Gmail側のスクリプトを新しくすると使えます。書きかけはこの端末に残ります。"));
+  return f;
+}
+function claudeBox(d) {
+  return el("div",{className:"box"},el("b",{},"Claudeの下書き"),el("p",{className:"sub"},`宛先: ${d.to || "なし"}　件名: ${d.subject || "なし"}`),el("div",{style:"white-space:pre-wrap;overflow-wrap:anywhere"},linkify(d.body)),el("div",{className:"btns"},btn("この文を使って書く",() => {
+    const m = mails.find(x => x.thread===d.thread), key = m ? m.thread : "new", now = localDraft(key);
+    if (now?.body && !confirm("書きかけの本文を、Claudeの下書きに置きかえますか？")) return;
+    st.drafts[key] = {...now,to:d.to || (m ? replyAddr(m) : ""),cc:d.cc,subject:d.subject,body:d.body}; save(); m ? show("mail",m.id) : show("compose","new"); render(); document.querySelector("#detail textarea")?.focus();
+  },"btn main")));
 }
 const mailSearch = el("input",{type:"search",placeholder:"メールを検索","aria-label":"メールを検索",oninput:e => { ui.q = e.target.value; fillMail(route().kind==="mail" ? route().id : ""); }});
 const taskRow = t => el("div",{className:"row "+kind(t.type)},el("input",{type:"checkbox",checked:t.done,"aria-label":t.title+"を完了にする",onchange:e => { t.done = e.target.checked; save(); render(); }}),
@@ -562,7 +665,8 @@ const lists = {
   },
   mail(id) {
     fillMail(id);
-    return [el("div",{className:"strip"},mailSearch,el("div",{className:"bar"},legend(),btn(gm.raw ? "接続中" : "Gmailとつなぐ",() => show("gmail","link")))),mailList];
+    return [el("div",{className:"strip"},mailSearch,el("div",{className:"bar"},legend(),btn(gm.raw ? "接続中" : "Gmailとつなぐ",() => show("gmail","link"))),el("div",{className:"btns"},btn("＋ メールを書く",() => { show("compose","new"); },"btn main"),
+      ...Object.entries(DRAFT_CATS).map(([k,n]) => el("button",{type:"button",className:"btn","aria-pressed":String(ui.cat===k),onclick:() => { ui.cat = ui.cat===k ? "" : k; render(); }},`${n} ${(k==="dclaude" ? claudeDrafts() : myDrafts()).length}`)))),mailList];
   },
   tasks() {
     const shown = st.tasks.filter(match).sort((a,b) => a.done-b.done || (a.due||"9").localeCompare(b.due||"9"));
@@ -577,7 +681,7 @@ const lists = {
 // Claude からの声かけ。返信していないメールと Claude が足したタスクから文を作る
 function markReplied(id) { mails.find(m => m.id===id).cat = st.cats[id] = "wait"; save(); render(); }
 function nudges() {
-  return [...inbox().filter(m => m.cat==="reply").map(m => { const n = -daysTo(m.date), draft = !!st.drafts[m.id], open = () => show("mail",m.id);
+  return [...inbox().filter(m => m.cat==="reply").map(m => { const n = -daysTo(m.date), draft = hasDraft(m), open = () => show("mail",m.id);
       return {text:`${m.company || m.from}への返信がまだのようです。`,sub:[m.subject,n>0 && `届いてから${n}日`,draft && "書きかけの下書きがあります"].filter(Boolean).join("・"),open,act:[btn(draft ? "下書きを見る" : "メールを見る",open,"btn main"),btn("もう返信した",() => markReplied(m.id))]}; }),
     ...st.tasks.filter(t => match(t) && t.by==="claude" && !t.done).map(t => ({text:`「${t.title}」をタスクに入れておきました。`,sub:t.due ? label(t.due)+"まで" : "",open:() => go("tasks"),act:[btn("タスクを見る",() => go("tasks"),"btn main"),btn("終わった",() => { t.done = true; save(); render(); })]}))];
 }
@@ -697,7 +801,7 @@ const mailForm = el("form",{className:"box",onsubmit:async e => { e.preventDefau
   el("label",{},"ウェブアプリのURL",el("input",{name:"url",value:gm.url,required:true,inputMode:"url",autocomplete:"off",placeholder:"https://script.google.com/macros/s/…/exec"})),
   el("label",{},"合言葉",el("input",{name:"key",type:"password",autocomplete:"off"})),mailErr,el("button",{className:"btn main",name:"go"},"つないで読み込む"));
 // ===== ほかの端末へ移す（読み込んだ予定とメールは入れず、移した先で読み直す） =====
-const packMove = () => { const bare = ({raw,at,...x}) => x; return JSON.stringify({app:KEY,v:1,st,cal:bare(cal),gm:bare(gm)}); };
+const packMove = () => { const bare = ({raw,at,drafts,can,...x}) => x; return JSON.stringify({app:KEY,v:1,st,cal:bare(cal),gm:bare(gm)}); };
 // ファイルは信用せず、知っている項目のうち形の合うものだけを取り出す。違うファイルなら null
 function readMove(text) {
   const obj = x => !!x && typeof x==="object" && !Array.isArray(x), like = (a,b) => Array.isArray(a) ? Array.isArray(b) : obj(a) ? obj(b) : typeof a===typeof b;
@@ -712,7 +816,17 @@ function readNotes(text) {
   const list = t.split(/^# /m).slice(1).map(x => { const [name,...rest] = x.split("\n"); return [name.trim(),rest.join("\n").trim()]; }).filter(([n,b]) => n && b);
   return list.length ? Object.fromEntries(list) : null;
 }
-const linkify = s => s.split(/(https?:\/\/[^\s（）、。]+)/).map((x,i) => { const u = i%2 && safeUrl(x); return u ? el("a",{className:"link",href:u.href,target:"_blank",rel:"noopener noreferrer"},x) : x; });
+// 文の中のURLと [文字](URL) を、押せるリンクにする
+function linkify(s) {
+  const out = []; let at = 0;
+  for (const m of s.matchAll(/\[([^\[\]\n]{1,300})\]\((https?:\/\/[^\s()]+)\)|https?:\/\/[\w\-.~:/?#[\]@!$&'()*+,;=%]+/g)) {
+    const raw = m[2] || m[0].replace(m[0].includes("(") ? /[.,;:!?'\]]+$/ : /[.,;:!?')\]]+$/,""), u = safeUrl(raw); if (!u) continue;
+    // 見えている文字がURLなのに行き先が違うときは、本当の行き先を出す
+    const fake = m[1] && /^(https?:\/\/|www\.|[\w-]+(\.[\w-]+)*\.[a-z]{2,}(\/|$))/i.test(m[1]) && !m[1].includes(u.hostname);
+    out.push(s.slice(at,m.index),el("a",{className:"link",href:u.href,title:u.href,target:"_blank",rel:"noopener noreferrer"},fake || !m[1] ? raw : m[1])); at = m.index+(m[2] ? m[0].length : raw.length);
+  }
+  return [...out,s.slice(at)];
+}
 function noteView(c) {
   const t = Object.hasOwn(st.notes,c) && typeof st.notes[c]==="string" ? st.notes[c] : "";
   if (!t) return [el("p",{className:"sub"},"まだ入っていません。"),btn("企業研究のファイルから入れる",() => show("move","all"))];
@@ -760,8 +874,8 @@ const details = {
     return [el("h2",{},"企業を追加"),found.length>0 && el("div",{className:"box"},el("b",{},"カレンダーの予定にある企業"),el("div",{className:"btns"},found.map(c => btn("＋ "+c,() => put([c])))),el("div",{className:"btns"},btn(`${found.length}社をすべて追加`,() => put(found),"btn main")),el("p",{className:"sub"},"段階は「気になる」で入ります。")),companyForm]; },
   gmail() {
     return [el("h2",{},"Gmailとの接続"),el("p",{},gm.raw ? `つながっています（${gm.me}）。最後に読み込んだのは ${new Date(gm.at).toLocaleString("ja-JP",{dateStyle:"short",timeStyle:"short"})}、${mails.length}件です。` : "Google Apps Script のURLと合言葉を入れてください。"),
-      el("p",{className:"sub"},"読むだけで、送信・削除・既読への変更はしません。合言葉とメールはこのブラウザの中に保存します。"),
-      mailForm,!gm.key && moveLink(),gm.raw && el("div",{className:"btns"},btn("今すぐ読み込む",() => mailForm.requestSubmit()),btn("接続をやめる",() => { if (!confirm("接続をやめて、合言葉と読み込んだメールをこの端末から消しますか？")) return; localStorage.removeItem(MAIL_KEY); gm = {url:"",key:"",at:0,me:"",raw:null}; mailForm.elements.url.value = ""; buildMails(); render(); }))];
+      el("p",{className:"sub"},"受け取ったメールの削除や既読への変更はしません。送るのは、メールの画面で「送信」を押したときだけです。合言葉とメールはこのブラウザの中に保存します。"),
+      mailForm,!gm.key && moveLink(),gm.raw && el("div",{className:"btns"},btn("今すぐ読み込む",() => mailForm.requestSubmit()),btn("接続をやめる",() => { if (!confirm("接続をやめて、合言葉と読み込んだメールをこの端末から消しますか？")) return; localStorage.removeItem(MAIL_KEY); gm = {url:"",key:"",at:0,me:"",can:false,drafts:[],raw:null}; mailForm.elements.url.value = ""; buildMails(); render(); }))];
   },
   sites() {
     const rest = SITES.filter(([,u]) => !st.sites.some(x => x.url===u));
@@ -770,27 +884,38 @@ const details = {
   },
   events(id,mode) {
     const e = events.find(x => x.id===id); if (!e) return null;
-    const saved = st.meet[id], note = saved ? null : parseMeeting(e.note || ""), mail = !saved && !note && e.company ? mails.find(m => m.company===e.company && parseMeeting(m.body)) : null, found = note || (mail ? parseMeeting(mail.body) : null);
+    const {m,from,mail} = meetOf(e), other = !m && e.company ? mails.find(x => x.company===e.company && parseMeeting(x.body)) : null, found = other && parseMeeting(other.body);
     const head = [el("h2",{},full(e)),el("div",{},`${label(e.date)} ${e.start || "終日"}${e.end ? "–"+e.end : ""}${e.until ? ` 〜 ${label(e.until)}` : ""} `,dueTag(e.date))];
-    if (mode === "edit") return [...head,editForm(e,saved || found || {form:"オンライン"})];
-    const m = saved, u = m && safeUrl(m.url), field = (k,v) => v && el("div",{className:"kv"},el("span",{className:"g"},el("span",{className:"sub"},k),el("br"),v),el("button",{type:"button",className:"btn",onclick:ev => copy(v,ev.target)},"コピー"));
+    if (mode === "edit") return [...head,editForm(e,m || found || {form:"オンライン"})];
+    const u = m && safeUrl(m.url), field = (k,v) => v && el("div",{className:"kv"},el("span",{className:"g"},el("span",{className:"sub"},k),el("br"),v),el("button",{type:"button",className:"btn",onclick:ev => copy(v,ev.target)},"コピー"));
     return [...head,
-      found && el("div",{className:"box"},tag(mail ? "メールから見つけました" : "カレンダーのメモから見つけました","a"),el("p",{style:"margin:8px 0 0"},`${safeUrl(found.url).hostname}　ID ${found.mid || "なし"}`),el("div",{className:"btns"},btn("内容を確認する",() => show("events",id,"edit"),"btn main"))),
-      m && el("div",{className:"box"},el("b",{},m.form),field("場所",m.place),field("ミーティングID",m.mid),field("パスコード",m.pass),
+      found && el("div",{className:"box"},tag("同じ企業のメールから見つけました","a"),el("p",{style:"margin:8px 0 0"},`${safeUrl(found.url).hostname}　ID ${found.mid || "なし"}`),el("div",{className:"btns"},btn("内容を確認する",() => show("events",id,"edit"),"btn main"))),
+      m && el("div",{className:"box"},el("b",{},m.form),from && el("span",{className:"sub"},"　"+from),field("場所",m.place),field("ミーティングID",m.mid),field("パスコード",m.pass),
         u && el("div",{className:"btns"},el("a",{className:"btn main",style:"text-decoration:none",href:u.href,target:"_blank",rel:"noopener noreferrer"},"参加する"),el("span",{className:"sub",style:"align-self:center"},u.hostname+" を開きます"))),
       m?.links?.length > 0 && el("div",{className:"box"},el("b",{},"リンク"),m.links.map(l => linkRow(l.name,l.url))),
       m?.memo && el("div",{className:"box",style:"white-space:pre-wrap"},el("b",{},"メモ\n"),m.memo),
       e.note && el("div",{className:"box",style:"white-space:pre-wrap;overflow-wrap:anywhere"},el("b",{},"カレンダーのメモ\n"),e.note),
-      mail && el("div",{},el("h3",{},"元のメール"),mailRow(mail)),
+      (mail || other) && el("div",{},el("h3",{},"元のメール"),mailRow(mail || other)),
+      e.mail && el("div",{className:"box"},el("p",{className:"sub"},"メールの文から読み取った予定です。日時が合っているか、元のメールで確かめてください。自作カレンダーには入っていません。"),btn("この予定を出さない",() => { st.hide.push(id); if (save()) { buildEvents(); show(); render(); } })),
       !found && el("div",{className:"btns"},btn(m ? "会議情報・リンクを編集" : "会議情報・リンクを追加",() => show("events",id,"edit")))];
   },
   mail(id) {
     const m = mails.find(x => x.id===id); if (!m) return null;
-    const ta = el("textarea",{value:st.drafts[id] ?? "",oninput:e => { st.drafts[id] = e.target.value; save(); }});
+    const mine = gm.drafts.find(d => !d.claude && !d.files && d.thread===m.thread), old = localDraft(m.id);
+    const base = {to:replyAddr(m),subject:/^re:/i.test(m.subject) ? m.subject : "Re: "+m.subject,...(old && {body:old.body}),...(mine && {to:mine.to,cc:mine.cc,subject:mine.subject,body:mine.body,draft:mine.id}),reply:m.id,thread:m.thread};
     const cat = el("select",{onchange:e => { m.cat = st.cats[id] = e.target.value; save(); render(); }},Object.entries(MAIL_CATS).map(([k,n]) => el("option",{value:k,selected:m.cat===k},n)));
     return [el("h2",{},m.subject),el("div",{className:"sub"},`${m.from}・${label(m.date)}`),el("div",{className:"btns"},el("a",{className:"btn",style:"text-decoration:none",href:gmailUrl(m),target:"_blank",rel:"noopener noreferrer"},"Gmailで開く"),m.cat==="reply" && btn("もう返信した",() => markReplied(id))),
-      el("div",{className:"box",style:"white-space:pre-wrap;overflow-wrap:anywhere"},m.body || "（本文なし）"),el("label",{},"分類",cat),
-      el("label",{},"返信の下書き",ta),el("div",{className:"btns"},btn("下書きをコピー",e => copy(ta.value,e.target))),el("p",{className:"sub"},"このアプリからは送信しません。コピーして、Gmailで返信してください。下書きはこの端末に残ります。")];
+      el("div",{className:"box",style:"white-space:pre-wrap;overflow-wrap:anywhere"},...linkify(m.body || "（本文なし）")),
+      ...events.filter(e => m.slot && sameSlot(e,m.slot)).slice(0,1).map(e => el("div",{className:"box"},el("b",{},`${label(e.date)} ${e.start}${e.end ? "–"+e.end : ""} ${full(e)}`),el("div",{className:"btns"},btn("予定を開く",() => go("events","events",e.id))))),el("label",{},"分類",cat),
+      claudeDrafts().filter(d => d.thread===m.thread).map(claudeBox),el("h3",{},mine || localDraft(m.thread) ? "自分の下書き" : "返信"),
+      /no-?reply|do-?not-?reply/i.test(base.to) && el("p",{className:"err"},"宛先が返信を受け取らないアドレスのようです。本文にある問い合わせ先を確認してください。"),compose(m.thread,base)];
+  },
+  compose() { return [el("h2",{},"メールを書く"),compose("new",{})]; },
+  draft(id) {
+    const d = gm.drafts.find(x => x.id===id); if (!d) return [el("p",{className:"empty"},"この下書きはもうありません。")];
+    if (d.claude) return [el("h2",{},d.subject || "（件名なし）"),claudeBox(d)];
+    return d.files ? [el("h2",{},d.subject || "（件名なし）"),el("p",{},"添付ファイルがあるので、Gmailで開いて送ってください。"),el("a",{className:"btn",style:"text-decoration:none",href:`https://mail.google.com/mail/?authuser=${encodeURIComponent(gm.me)}#drafts`,target:"_blank",rel:"noopener noreferrer"},"Gmailの下書きを開く"),el("div",{className:"box",style:"white-space:pre-wrap;overflow-wrap:anywhere"},d.body)]
+      : [el("h2",{},"自分の下書き"),compose("d-"+id,{to:d.to,cc:d.cc,subject:d.subject,body:d.body,draft:d.id,thread:d.thread})];
   },
   tasks() { return null; },
   companies(c) {
@@ -880,7 +1005,13 @@ buildEvents(); buildMails();
   console.assert(m && JSON.stringify(m[KEY].stage)===JSON.stringify(st.stage) && m[CAL_KEY].token===cal.token && m[MAIL_KEY].key===gm.key && !("raw" in m[MAIL_KEY]),"移すファイルの往復");
   console.assert(readMove("{}")===null && readMove("x")===null && !("tasks" in readMove('{"app":"shukatsu","v":1,"st":{"tasks":{}},"cal":{},"gm":{}}')[KEY]),"形の違うファイルを入れない");
   const n = readNotes("就活アプリ 企業研究 v1\r\n\r\n# A社\r\n## 数字\r\n- 年収：1\r\n# B社\r\n## 採用\r\n- x");
-  console.assert(n && Object.keys(n).join()==="A社,B社" && n["A社"]==="## 数字\n- 年収：1" && readNotes("# A社\n- x")===null,"企業研究の読み取り"); }
+  console.assert(n && Object.keys(n).join()==="A社,B社" && n["A社"]==="## 数字\n- 年収：1" && readNotes("# A社\n- x")===null,"企業研究の読み取り");
+  const sl = (body,subject = "面接のご案内",date = "2026-12-29") => { const x = mailSlot({body,subject,date}); return x ? `${x.date} ${x.start} ${x.end} ${x.type}` : ""; };
+  console.assert(sl("> 1月21(木) 9:05から参加\n>> 2026/12/21 16:48、Aのメール:\n>> 日時：2027年1月21日（木）09:05～09:45")==="2027-01-21 09:05 09:45 面接" && sl("日付：1月8日(金)\n時間：午後2時～午後3時")==="2027-01-08 14:00 15:00 面接","メールの日時");
+  console.assert([sl("1月8日 10:00\n1月9日 10:00"),sl("1月8日 23:59まで"),sl("回答期限：1月8日 12:00"),sl("12月20日 10:00"),sl("1月8日 10:00","セール"),sl("13月8日 10:00")].join("")==="","候補・締切・過去・無関係は予定にしない");
+  const a = linkify("見て https://a.jp/x?b=1。 (https://b.jp/) [こちら](https://c.jp/d) [https://bank.jp](https://evil.jp/)").filter(x => x.href);
+  console.assert(a.map(x => x.href).join(" ")==="https://a.jp/x?b=1 https://b.jp/ https://c.jp/d https://evil.jp/" && a[2].textContent==="こちら" && a[3].textContent==="https://evil.jp/","本文のリンク");
+  console.assert(replyAddr({subject:"Fwd: x",body:"---- Forwarded ----\nFrom: 採用 <saiyo@corp.co.jp>\n",replyTo:"me@gmail.com"})==="saiyo@corp.co.jp" && replyAddr({subject:"x",body:"",replyTo:"A <b@c.jp>"})==="b@c.jp","返信の宛先"); }
 render();
 async function refresh() {
   if (document.hidden) return;
