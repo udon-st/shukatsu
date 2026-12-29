@@ -131,8 +131,8 @@ input.ring[type=checkbox]{appearance:none;width:22px;height:22px;border:2px soli
 .sub{color:var(--text-muted);font-size:12px}
 .note{border-bottom:1px solid var(--border)}.note summary{padding:10px 0;font-size:14px}.note ul{margin:0 0 12px;padding-left:18px}.note li{margin:5px 0;font-size:14px;line-height:1.6;overflow-wrap:anywhere}
 .row{display:flex;gap:10px;align-items:center;width:100%;min-height:42px;padding:7px 16px;border-bottom:1px solid var(--border)}
-button.row:hover,.card:hover{background:var(--surface)}
-.row.sel,.card.sel{background:var(--accent-soft)}
+button.row:hover{background:var(--surface)}
+.row.sel{background:var(--accent-soft)}
 .when{width:112px;white-space:nowrap;flex:none;color:var(--text-muted);font-variant-numeric:tabular-nums}
 .from{width:150px;flex:none}
 .from{font-weight:400}
@@ -210,12 +210,19 @@ input[type=checkbox]{width:18px;height:18px;accent-color:var(--accent);flex:none
 }
 .done{text-decoration:line-through;color:var(--text-muted)}
 .err{color:var(--danger);font-size:12px;min-height:1.6em}
-.board{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:12px;padding:12px 16px}
-.board h3{padding:0 0 4px}
-.practice{border-top:2px solid var(--weekline);background:var(--surface)}
-.practice>h3{padding:12px 16px 0;font-size:14px;color:var(--text)}
+.colist{padding:4px 16px 20px}
+.cogroup{margin-top:14px;border:1px solid var(--border);border-radius:10px;overflow:hidden}
+.cogroup h2{margin:0;padding:7px 14px;font-size:14px;background:var(--accent-soft);color:var(--accent-text)}
+.co{display:flex;border-top:1px solid var(--border)}.co:hover{background:var(--surface)}.co.sel{background:var(--accent-soft)}
+.comain{flex:1;min-width:0;display:grid;grid-template:"n w s x"/minmax(130px,1.1fr) 64px 124px minmax(0,2fr);gap:2px 14px;align-items:center;padding:9px 0 9px 14px;min-height:46px}
+.cn{grid-area:n;font-weight:600;overflow-wrap:anywhere}.cw{grid-area:w}.cs{grid-area:s;font-size:12px;color:var(--text-muted)}.cx{grid-area:x;font-size:13px;min-width:0;overflow-wrap:anywhere}
+.steps{display:flex;gap:3px;margin-top:3px}.steps i{flex:1;max-width:24px;height:4px;border-radius:2px;background:var(--border)}.steps .on{background:var(--accent)}
+.colink{display:grid;place-items:center;flex:none;width:44px;color:var(--accent-text)}.colink svg{display:block;width:18px;height:18px}
+.btn[aria-pressed=true]{background:var(--accent);color:#fff}
+.chat{display:flex;flex-direction:column;height:100%}.log{flex:1;min-height:0;overflow-y:auto;padding:16px;display:flex;flex-direction:column;gap:12px;align-items:flex-start}
+.msg{max-width:min(720px,88%)}.msg .bubble{white-space:pre-wrap;overflow-wrap:anywhere;font-size:14px;line-height:1.7}.msg.me{align-self:flex-end}.msg.me .bubble{background:var(--accent);color:#fff;border-radius:14px 4px 14px 14px}.msg.me .link{color:#fff}
+.ask{display:flex;gap:8px;align-items:flex-end;padding:8px 16px 12px;border-top:1px solid var(--border)}.ask textarea{min-height:52px;max-height:200px;resize:none;field-sizing:content}.ask .btn{height:40px;padding:0 18px}.chat>.err{margin:0;padding:0 16px}.chat>.err:empty{display:none}
 label.check{display:flex;align-items:center;gap:8px;font-size:14px;color:var(--text)}
-.card{display:block;width:100%;border:1px solid var(--border);border-radius:8px;padding:8px 11px;margin-top:6px}
 .back{margin-bottom:12px}
 .empty{color:var(--text-muted);padding:16px;margin:0}
 .phone{display:none}
@@ -232,7 +239,7 @@ label.check{display:flex;align-items:center;gap:8px;font-size:14px;color:var(--t
 @container(max-width:640px){
 .home{grid-template-columns:minmax(0,1fr);grid-template-rows:none;height:auto}
 .wide-only{display:none}
-.board{grid-template-columns:repeat(2,minmax(0,1fr))}
+.comain{grid-template:"n w" "x s"/minmax(0,1fr) auto}.cw{justify-self:end}.cs{text-align:right}.steps{justify-content:flex-end;min-width:72px}.colist{padding:0 10px 16px}
 }
 @media(max-width:899px){
 body{font-size:15px}
@@ -258,7 +265,7 @@ body{font-size:15px}
 "use strict";
 // 予定は自作カレンダーから読むだけ。メールはGmailから読み、送信と下書きの保存は本人がボタンを押したときだけ。ほかに入力した内容はこの端末の localStorage にだけ保存する
 const KEY = "shukatsu";
-const TABS = [["home","ホーム"],["events","予定"],["mail","メール"],["tasks","タスク"],["companies","企業"]];
+const TABS = [["home","ホーム"],["events","予定"],["mail","メール"],["tasks","タスク"],["companies","企業"],["chat","Claude"]];
 const DAILY = "普段";
 const TYPES = ["面接","ES","説明会","適性検査","その他"];
 const STAGES = ["気になる","ES・適性検査","面談・面接","結果待ち"];
@@ -320,7 +327,7 @@ const holidayName = (date) => holidaysOf(Number(date.slice(0, 4)))[date] || "";
 
 let events = [], mails = [];
 const seed = {hide:[],
-  meet:{},tasks:[],stage:{},login:{},got:[],practice:[],
+  meet:{},tasks:[],stage:{},login:{},ind:{},wish:{},added:{},chat:[],got:[],practice:[],
   drafts:{},notes:{},cats:{},side:216,det:0,read:[],star:[],sites:[{name:"career-tetsujin",url:"https://career-tetsujin.jp/"},{name:"Goodfind",url:"https://www.goodfind.jp/"}],home:[["week",1],["claude",1],["mail",1],["tasks",1],["sites",2]]};
 let old;
 try { old = JSON.parse(localStorage.getItem(KEY)) || {}; } catch { old = {}; }
@@ -434,7 +441,7 @@ async function fetchCalendar(c) {
 }
 // ===== Gmailとの接続（gmail/gmail-read.gs を通す） =====
 const MAIL_KEY = "shukatsu-mail";
-let gm = {url:"",key:"",at:0,me:"",can:false,tick:0,drafts:[],raw:null};
+let gm = {url:"",key:"",at:0,me:"",can:false,chat:false,ask:null,looked:{},tick:0,drafts:[],raw:null};
 try { gm = {...gm,...JSON.parse(localStorage.getItem(MAIL_KEY))}; } catch {}
 // 添付の一覧がない古い保存分は、添付を落とさないように読み直す
 if (gm.drafts.some(d => !Array.isArray(d.list)) || gm.raw?.some(m => !Array.isArray(m.files))) { gm.at = 0; gm.drafts = gm.drafts.filter(d => Array.isArray(d.list)); }
@@ -476,26 +483,40 @@ const mailApi = url => { const u = safeUrl(url); return u && u.protocol==="https
 const CLAUDE_MARK = /^【Claude】/;
 // Claudeがメールから読み取った内容を受け取る下書きの印。1行に1件、項目は「|」で区切る
 //   企業|名前|ログインページのURL
-//   締切|企業|日付|時刻|種類|やること|必要書類|もとのメールのid
+//   締切|企業|日付|時刻|種類|やること|必要書類|もとのメールのid|もとのページのURL
+//   調査|企業|調べた日|分かったこと|見たページのURL
 // 下書きのURLは、Googleの中継リンク（google.com/url?q=…）に書き換わることがある
 function realUrl(t) { const u = safeUrl(t), q = u && /^(www\.)?google\.com$/.test(u.hostname) && u.pathname==="/url" && u.searchParams.get("q"); return q ? safeUrl(q) : u; }
 const DATA_MARK = /^【アプリ用データ】/;
 function readData(text) {
-  const out = {companies:[],tasks:[]};
+  const out = {companies:[],tasks:[],looked:{}}, web = t => { const u = realUrl(t || ""); return u && u.protocol==="https:" ? u.href : ""; };
   for (const line of text.split(/\r?\n/)) { const [k,...f] = line.split("|").map(x => x.trim());
-    if (k==="企業" && f[0]) { const u = realUrl(f[1] || ""); out.companies.push({name:f[0].slice(0,60),url:u && u.protocol==="https:" ? u.href : ""}); }
+    if (k==="企業" && f[0]) { out.companies.push({name:f[0].slice(0,60),url:web(f[1])}); }
+    if (k==="調査" && f[0] && /^20\d\d-\d\d-\d\d$/.test(f[1])) out.looked[f[0]] = {date:f[1],memo:(f[2] || "").slice(0,300),url:web(f[3])};
     if (k==="締切" && f[4] && /^20\d\d-\d\d-\d\d$/.test(f[1]) && ymd(day(f[1]))===f[1]) { const type = TYPES.includes(f[3]) ? f[3] : "その他", time = /^([01]\d|2[0-3]):[0-5]\d$/.test(f[2]) ? f[2] : "";
-      out.tasks.push({id:`m:${f[0]}|${f[1]}|${type}`,company:f[0].slice(0,60),type,title:f[4].slice(0,120)+(time && `（${time}まで）`),due:f[1],docs:(f[5] || "").slice(0,300),mail:f[6] || "",by:"claude",done:false}); } }
+      out.tasks.push({id:`m:${f[0]}|${f[1]}|${type}`,company:f[0].slice(0,60),type,title:f[4].slice(0,120)+(time && `（${time}まで）`),due:f[1],docs:(f[5] || "").slice(0,300),mail:f[6] || "",src:web(f[7]),by:"claude",done:false}); } }
   return out;
 }
 // 一度入れたものは覚えておき、本人が消したり直したりした後に、また入れない
 function importData(text) {
-  const {companies:cs,tasks} = readData(text), fresh = k => !st.got.includes(k) && st.got.push(k); let n = 0;
+  const {companies:cs,tasks,looked} = readData(text), fresh = k => !st.got.includes(k) && st.got.push(k); let n = 0;
   for (const {name,url} of cs) {
     if (fresh("企業|"+name)) { if (!st.stage[name]) st.stage[name] = 1; n++; }
     if (url && Object.hasOwn(st.stage,name) && fresh("ログイン|"+name)) { st.login[name] ||= url; n++; } }
   for (const t of tasks) if (t.due>=today() && fresh(t.id)) { st.tasks.push(t); n++; }
+  Object.assign(gm.looked,looked);
   if (n) { save(); syncCompanies(); }
+}
+// 毎朝の締切調べに、企業の一覧を渡す下書き。書くのは企業名・追加した日・締切の有無・段階だけ
+const ASK_MARK = /^【アプリ用依頼】/;
+const isDue = e => ["ES","適性検査"].includes(e.type) || /締切|〆切/.test(e.title);
+const hasDue = c => events.some(e => e.company===c && e.date>=T && isDue(e)) || st.tasks.some(t => t.company===c && !t.done && t.due>=T);
+const askText = () => ["就活アプリが書いた企業の一覧です。毎朝の締切調べに使います。消さないでください。","企業|名前|追加した日|締切|段階",...Object.keys(st.stage).map(c => ["企業",c.replace(/[|\n]/g," "),st.added[c] || "",hasDue(c) ? "あり" : "なし",STAGES[st.stage[c]]].join("|"))].join("\n");
+async function tellCompanies() {
+  if (!gm.can || !Object.keys(st.stage).length) return;
+  const body = askText(), flat = x => x.replace(/\s+/g," ").trim(); if (gm.ask && flat(gm.ask.body)===flat(body)) return;
+  const r = await writeMail("draft",{...(gm.ask && {draft:gm.ask.id}),subject:"【アプリ用依頼】企業の一覧です（送らないでください）",body});
+  gm.ask = r.ok ? {id:String(r.draft),body} : null; saveMail();
 }
 const fileList = a => (Array.isArray(a) ? a : []).filter(isObj).map(f => ({msg:String(f.msg),part:String(f.part),name:String(f.name),type:String(f.type),size:Number(f.size) || 0}));
 async function fetchMail(c) {
@@ -507,9 +528,10 @@ async function fetchMail(c) {
     if (d.error==="key") return "合言葉が違います。";
     if (!Array.isArray(d.threads)) return "Gmail側のスクリプトでエラーが出ました。Apps Script で readMail を実行すると、原因が出ます。";
     const str = v => typeof v==="string" ? v : "";
-    gm = {...c,url:u.href,at:Date.now(),me:str(d.me),can:d.can===true,tick:Number(d.tick) || 0,drafts:(Array.isArray(d.drafts) ? d.drafts : []).filter(x => x && x.id && Number.isFinite(x.time)).map(x => ({id:String(x.id),thread:str(x.thread),time:x.time,to:str(x.to),cc:str(x.cc),bcc:str(x.bcc),subject:str(x.subject).replace(CLAUDE_MARK,""),body:str(x.body),html:str(x.html),files:Number(x.files) || 0,list:fileList(x.list),at:Number(x.at) || 0,failed:!!x.failed,claude:!!x.claude || CLAUDE_MARK.test(str(x.subject))})),raw:d.threads.filter(m => m && m.id && Number.isFinite(m.time)).map(m => ({id:String(m.id),thread:str(m.thread),time:m.time,sent:!!m.sent,unread:!!m.unread,bulk:!!m.bulk,from:str(m.from),replyTo:str(m.replyTo),via:str(m.via),subject:str(m.subject),body:str(m.body),to:str(m.to),cc:str(m.cc),count:Number(m.count) || 1,files:fileList(m.files)}))};
-    const data = gm.drafts.filter(x => DATA_MARK.test(x.subject)); gm.drafts = gm.drafts.filter(x => !data.includes(x));
-    buildMails(); data.forEach(x => importData(x.body)); return saveMail() ? "" : "読み込みましたが、この端末に保存できませんでした。";
+    gm = {...c,url:u.href,at:Date.now(),me:str(d.me),can:d.can===true,chat:d.chat===true,tick:Number(d.tick) || 0,drafts:(Array.isArray(d.drafts) ? d.drafts : []).filter(x => x && x.id && Number.isFinite(x.time)).map(x => ({id:String(x.id),thread:str(x.thread),time:x.time,to:str(x.to),cc:str(x.cc),bcc:str(x.bcc),subject:str(x.subject).replace(CLAUDE_MARK,""),body:str(x.body),html:str(x.html),files:Number(x.files) || 0,list:fileList(x.list),at:Number(x.at) || 0,failed:!!x.failed,claude:!!x.claude || CLAUDE_MARK.test(str(x.subject))})),raw:d.threads.filter(m => m && m.id && Number.isFinite(m.time)).map(m => ({id:String(m.id),thread:str(m.thread),time:m.time,sent:!!m.sent,unread:!!m.unread,bulk:!!m.bulk,from:str(m.from),replyTo:str(m.replyTo),via:str(m.via),subject:str(m.subject),body:str(m.body),to:str(m.to),cc:str(m.cc),count:Number(m.count) || 1,files:fileList(m.files)}))};
+    const data = gm.drafts.filter(x => DATA_MARK.test(x.subject)), asks = gm.drafts.filter(x => ASK_MARK.test(x.subject)); gm.drafts = gm.drafts.filter(x => !data.includes(x) && !asks.includes(x));
+    gm.ask = asks.length ? {id:asks[0].id,body:asks[0].body} : null; gm.looked = {};
+    buildMails(); data.forEach(x => importData(x.body)); tellCompanies(); return saveMail() ? "" : "読み込みましたが、この端末に保存できませんでした。";
   } catch { return "つながりませんでした。URLと、デプロイの「アクセスできるユーザー：全員」を確認してください。"; }
 }
 // 送信と下書きの保存。{ok} か {error:理由の文} を返す
@@ -528,7 +550,7 @@ const calCompanies = () => [...new Set((cal.raw || []).filter(isJob).map(e => (e
 // 会社名が予定の題に入っていれば、くり返さない
 const full = e => e.title.includes(e.company) ? e.title : `${e.company} ${e.title}`;
 const save = () => { try { localStorage.setItem(KEY,JSON.stringify(st)); clearTimeout(syncTimer); syncTimer = setTimeout(syncNow,2000); return true; } catch { alert("この端末に保存できませんでした。"); return false; } };
-const ui = {q:"",company:"",type:"",cat:"",week:weekStart(T),day:"",month:"",edit:false,side:false};
+const ui = {q:"",company:"",type:"",cat:"",week:weekStart(T),day:"",month:"",edit:false,side:false,sort:""};
 
 // 文字は必ず textContent で入れる（メール本文などに HTML が入っていても動かさない）
 function el(tag, props = {}, ...kids) {
@@ -573,7 +595,7 @@ const match = x => (x.type!==DAILY || cal.daily) && (!ui.company || x.company ==
 const ICONS = {home:'<path d="M4 11l8-7 8 7v9a1 1 0 0 1-1 1h-5v-6h-4v6H5a1 1 0 0 1-1-1z"/>',events:'<rect x="3.5" y="5" width="17" height="15" rx="2.5"/><path d="M3.5 10h17M8 3v4M16 3v4"/>',
   mail:'<rect x="3" y="5.5" width="18" height="13" rx="2.5"/><path d="M3.5 7.5l8.500 6 8.500-6"/>',tasks:'<rect x="4" y="4" width="16" height="16" rx="3"/><path d="M8.500 12l2.500 2.500 4.500-5"/>',
   companies:'<rect x="3" y="7.5" width="18" height="12" rx="2.5"/><path d="M9 7.5V5.500A1.500 1.500 0 0 1 10.500 4h3A1.500 1.500 0 0 1 15 5.500v2M3 12.500h18"/>'};
-ICONS.deadline = '<path d="M6 21V4M6 5h11l-2.500 4 2.500 4H6"/>'; ICONS.week = ICONS.events; ICONS.claude = '<path d="M4 5.500h16v11h-8.500L7 20.500v-4H4z"/><path d="M8.500 9.500h7M8.500 12.500h4"/>'; ICONS.sites = '<path d="M10 14a4 4 0 0 0 6 .4l3-3a4 4 0 0 0-5.700-5.700l-1.300 1.300M14 10a4 4 0 0 0-6-.4l-3 3a4 4 0 0 0 5.700 5.700l1.300-1.300"/>';
+ICONS.deadline = '<path d="M6 21V4M6 5h11l-2.500 4 2.500 4H6"/>'; ICONS.week = ICONS.events; ICONS.claude = '<path d="M4 5.500h16v11h-8.500L7 20.500v-4H4z"/><path d="M8.500 9.500h7M8.500 12.500h4"/>'; ICONS.chat = ICONS.claude; ICONS.sites = '<path d="M10 14a4 4 0 0 0 6 .4l3-3a4 4 0 0 0-5.700-5.700l-1.300 1.300M14 10a4 4 0 0 0-6-.4l-3 3a4 4 0 0 0 5.700 5.700l1.300-1.300"/>';
 Object.assign(ICONS,{send:'<path d="M4 12l16-8-6 16-3-7z"/>',clip:'<path d="M19 11l-7.500 7.500a4.500 4.500 0 0 1-6.400-6.400l8-8a3 3 0 0 1 4.300 4.300l-8 8a1.500 1.500 0 0 1-2.200-2.200L14 7.500"/>',link:ICONS.sites,trash:'<path d="M4 7h16M9 7V4h6v3M6.500 7l1 13h9l1-13M10 11v5M14 11v5"/>',
   more:'<path d="M12 5h.01M12 12h.01M12 19h.01" stroke-width="3"/>',ul:'<path d="M9 6h11M9 12h11M9 18h11"/><path d="M4.500 6h.01M4.500 12h.01M4.500 18h.01" stroke-width="3"/>',ol:'<path d="M10 6h10M10 12h10M10 18h10M4 4.500l1.500-.5v4M4 14.500h2.500l-2.500 3.500h2.500"/>',quote:'<path d="M5 5v14M10 7h10M10 12h10M10 17h6"/>',undo:'<path d="M8 5L4 9l4 4M4 9h10a5 5 0 0 1 0 10h-3"/>',redo:'<path d="M16 5l4 4-4 4M20 9H10a5 5 0 0 0 0 10h3"/>',clear:'<path d="M7 5h11M12.500 5L10 15M4 20L20 8M5 19h8"/>',down:'<path d="M7 10l5 5 5-5"/>'});
 const icon = k => el("span",{innerHTML:`<svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${ICONS[k]}</svg>`});
@@ -601,8 +623,7 @@ function sideView(view) {
   const company = c => count(item("company",c,c),badge(replies(c)));
   const count = (b,n) => { if (n) b.append(n); return b; };
   return [view==="mail" && sec("メールの分類",item("cat","","すべて"),...Object.entries(MAIL_CATS).map(([k,n]) => count(item("cat",k,n),mails.filter(m => match(m) && m.cat===k).length || ""))),
-    sec("企業",item("company","","すべて"),...STAGES.flatMap((s,i) => { const cs = companies(false).filter(c => st.stage[c]===i);
-      return cs.length ? [el("h3",{},s),el("div",{className:"stage"},cs.map(company))] : []; }),el("button",{type:"button",className:"edit",onclick:() => openAddCompany(false)},"＋ 企業を追加")),
+    sec("企業",item("company","","すべて"),...byInd(companies(false)).flatMap(([s,cs]) => [el("h3",{},s),el("div",{className:"stage"},cs.map(company))]),el("button",{type:"button",className:"edit",onclick:() => openAddCompany(false)},"＋ 企業を追加")),
     sec("対策企業",...companies(true).map(company),el("button",{type:"button",className:"edit",onclick:() => openAddCompany(true)},"＋ 対策企業を追加")),
     el("section",{className:"pc","aria-label":"就活サイト"},el("h2",{},"就活サイト"),st.sites.map(siteLink),logins().length>0 && el("h3",{},"企業のマイページ"),logins().map(siteLink),el("button",{type:"button",className:"edit",onclick:() => show("sites","all")},"＋ 追加・編集")),
     el("button",{type:"button",className:"edit",onclick:() => { ui.side = false; show("move","all"); render(); }},"ほかの端末へ移す"),
@@ -859,7 +880,7 @@ function claudeBox(d) {
 }
 const mailSearch = el("input",{type:"search",placeholder:"メールを検索","aria-label":"メールを検索",oninput:e => { ui.q = e.target.value; fillMail(route().kind==="mail" ? route().id : ""); }});
 const taskRow = t => el("div",{className:"row "+kind(t.type)},el("input",{type:"checkbox",checked:t.done,"aria-label":t.title+"を完了にする",onchange:e => { t.done = e.target.checked; save(); render(); }}),
-  el("span",{className:"g"+(t.done ? " done" : "")},[t.company,t.title].filter(Boolean).join(" "),t.docs && el("span",{className:"sub",style:"display:block"},"必要書類："+t.docs)),t.by==="claude" && tag("Claude","a"),tag(t.type),t.due && (t.done ? el("span",{className:"sub"},label(t.due)) : dueTag(t.due)));
+  el("span",{className:"g"+(t.done ? " done" : "")},[t.company,t.title].filter(Boolean).join(" "),t.docs && el("span",{className:"sub",style:"display:block"},"必要書類："+t.docs)),t.src && el("a",{className:"link",href:t.src,target:"_blank",rel:"noopener noreferrer"},"もとのページ"),t.by==="claude" && tag("Claude","a"),tag(t.type),t.due && (t.done ? el("span",{className:"sub"},label(t.due)) : dueTag(t.due)));
 
 // 種類の切り替え。もう一度押すと全部に戻る
 const legend = () => el("div",{className:"legend"},TYPES.map(t => el("button",{type:"button",className:"tag "+kind(t),"aria-pressed":String(ui.type===t),onclick:() => { ui.type = ui.type===t ? "" : t; render(); }},t)));
@@ -878,13 +899,29 @@ function calendar() {
         on.slice(0,n).map(e => el("button",{type:"button",className:"ev "+kind(e.type),title:`${e.type}　${e.start || "終日"} ${full(e)}`,"aria-label":`${label(s)} ${e.start || "終日"} ${e.type} ${full(e)}`,onclick:() => show("events",e.id)},el("b",{},e.company || e.title),e.company && el("span",{className:"ev-more"}," "+e.title.replace(e.company,"").trim()),el("span",{className:"ev-time"},e.start || "終日"))),
         on.length>n && el("button",{type:"button",className:"more",onclick:() => { ui.day = s; ui.month = ""; go("events"); }},`ほか${on.length-n}件`)); })));
 }
+// ===== 企業の一覧：業界ごとの表。業界は名前から見当をつけ、志望度は企業研究の「位置づけ」から読む。どちらも企業の画面で直せる =====
+const INDS = [["不動産",/不動産|地所|建物|ヒューリック|デベロップ|森ビル/],["リース",/リース|キャピタル|オリックス|センチュリー/],["金融",/銀行|証券|生命|保険|海上|信託|フィナンシャル|カード/],["IT・コンサル",/データ|総合研究所|総研|コンサル|システム|ソリュ|テクノロジ|ソフト|IBM|アクセンチュア|デロイト|PwC/i],["メーカー",/製作所|電機|電気|電工|自動車|重工|化学|製薬|工業|パナソニック|ソニー|ディスコ|キヤノン|富士/],["商社",/商事|物産|丸紅|双日|伊藤忠/],["インフラ",/電力|ガス|鉄道|旅客|通信|航空/],["その他",/$^/]];
+const WISH = ["メイン","堅い枠","控え","低め"];
+const indOf = c => st.ind[c] || (INDS.find(([,re]) => re.test(c)) || ["その他"])[0];
+const wishOf = c => { if (Object.hasOwn(st.wish,c)) return st.wish[c]; const m = String(st.notes[c] || "").match(/位置づけ：(.*)/), s = m ? m[1] : ""; return /優先度が低い/.test(s) ? "低め" : ["メイン","控え","堅い枠"].find(w => s.includes(w)) || ""; };
+const wishRank = c => { const i = WISH.indexOf(wishOf(c)); return i<0 ? 9 : i; };
+const byInd = cs => INDS.map(([n]) => [n,cs.filter(c => indOf(c)===n).sort((a,b) => wishRank(a)-wishRank(b))]).filter(x => x[1].length);
+// その企業の、次にやること（予定と、期限つきのタスクのうち早いほう）
+const nextOf = c => [...events.filter(e => e.company===c && !e.cont && e.date>=T).map(e => ({date:e.date,start:e.start || "",title:e.title})),...st.tasks.filter(t => t.company===c && !t.done && t.due>=T).map(t => ({date:t.due,start:"",title:t.title}))].sort((a,b) => (a.date+a.start).localeCompare(b.date+b.start))[0];
 function board(id) {
-  const shown = p => companies(p).filter(c => !ui.company || c===ui.company);
-  const card = c => { const next = events.filter(e => e.company===c && e.date>=T).sort((a,b) => a.date.localeCompare(b.date))[0];
-    return el("button",{type:"button",className:"card"+(id===c ? " sel" : ""),onclick:() => show("companies",c)},c,el("br"),el("span",{className:"sub"},isPractice(c) && STAGES[st.stage[c]]+"・",next ? `${label(next.date)} ${next.type}` : "予定なし")); };
-  const main = shown(false), practice = shown(true);
-  return el("div",{},el("div",{className:"board"},STAGES.map((s,i) => { const cs = main.filter(c => st.stage[c]===i); return el("div",{},el("h3",{},`${s} ${cs.length}`),cs.map(card)); })),
-    practice.length>0 && el("div",{className:"practice"},el("h3",{},`対策企業 ${practice.length}`),el("div",{className:"board"},practice.map(card))));
+  const shown = p => companies(p).filter(c => !ui.company || c===ui.company), main = shown(false), practice = shown(true);
+  const line = c => { const n = nextOf(c), guess = n && /見込み/.test(n.title), what = n && n.title.replace(c,"").replace(/（見込み）|・見込み(?=）)/g,"").trim(), i = st.stage[c], w = wishOf(c), url = safeUrl(st.login[c] || "");
+    return el("div",{className:"co"+(id===c ? " sel" : "")},el("button",{type:"button",className:"comain",onclick:() => show("companies",c)},
+      el("b",{className:"cn"},c),el("span",{className:"cw"},w && tag(w,w==="メイン" ? "a" : w==="堅い枠" ? "" : "n")),
+      el("span",{className:"cs"},STAGES[i],el("span",{className:"steps","aria-hidden":"true"},STAGES.map((_,k) => el("i",{className:k<=i ? "on" : ""})))),
+      el("span",{className:"cx"},n ? [el("b",{},label(n.date))," ",what,guess && el("span",{className:"sub"},"　見込み")] : el("span",{className:"sub"},"予定なし"))),
+      url ? el("a",{className:"colink",href:url.href,target:"_blank",rel:"noopener noreferrer","aria-label":c+"のマイページを開く",title:"マイページ",onclick:e => { if (innerWidth<900 || e.ctrlKey || e.metaKey || e.shiftKey) return; e.preventDefault(); openBeside(url.href); }},icon("link")) : el("span",{className:"colink"})); };
+  const group = ([name,cs]) => el("section",{className:"cogroup","aria-label":name},el("h2",{},name,el("span",{className:"count"},`${cs.length}社`)),cs.map(line));
+  const month = c => { const n = nextOf(c); return n ? n.date.slice(0,7) : ""; }, dated = main.filter(month).sort((a,b) => nextOf(a).date.localeCompare(nextOf(b).date));
+  const groups = ui.sort ? [...new Set(dated.map(month))].map(k => [`${k.slice(0,4)}年${Number(k.slice(5))}月`,dated.filter(c => month(c)===k)]).concat([["予定なし",main.filter(c => !month(c))]]).filter(x => x[1].length) : byInd(main);
+  const by = (v,text) => el("button",{type:"button",className:"btn","aria-pressed":String(ui.sort===v),onclick:() => { ui.sort = v; render(); }},text);
+  return [el("div",{className:"strip bar"},el("div",{className:"btns",style:"margin:0"},by("","業界ごと"),by("due","予定が近い順")),btn("＋ 企業を追加",() => openAddCompany(false),"btn main")),
+    el("div",{className:"colist"},groups.map(group),practice.length>0 && group(["対策企業（練習用）",practice]),el("div",{className:"btns"},btn("＋ 対策企業を追加",() => openAddCompany(true))))];
 }
 // 1回だけ作って使い回す（再描画しても入力途中の文字を残すため）
 const taskForm = el("details",{className:"box"},el("summary",{},"タスクを追加"),el("form",{onsubmit:e => { e.preventDefault(); const f = new FormData(e.target), title = f.get("title").trim(); if (!title) return;
@@ -924,8 +961,9 @@ const lists = {
       taskForm];
   },
   companies(id) {
-    return [board(id),el("div",{className:"btns pad"},btn("＋ 企業を追加",() => openAddCompany(false)),btn("＋ 対策企業を追加",() => openAddCompany(true)))];
-  }
+    return board(id);
+  },
+  chat() { drawChat(); return [chatBox]; }
 };
 
 // Claude からの声かけ。返信していないメールと Claude が足したタスクから文を作る
@@ -942,6 +980,49 @@ function nudges() {
     ...st.tasks.filter(t => match(t) && t.by==="claude" && !t.done).map(t => ({text:`「${t.title}」をタスクに入れておきました。`,sub:[t.company,t.due && label(t.due)+"まで",t.docs && "必要書類："+t.docs].filter(Boolean).join("・"),open:() => go("tasks"),act:[btn("タスクを見る",() => go("tasks"),"btn main"),mails.some(m => m.id===t.mail) && btn("もとのメール",() => show("mail",t.mail)),btn("終わった",() => { t.done = true; save(); render(); })]}))];
 }
 const DUET = "https://claude.ai/duet";
+// ===== Claudeと話す。鍵はアプリに置かず、Gmailとつないだスクリプトの中から呼ぶ =====
+// メールに書かれたIDやパスワードの行は、Claudeに渡さない
+const hideSecret = t => t.split("\n").map(l => /パスワード|パスコード|password|passcode|認証|暗証|ログイン|(^|[^A-Za-z])ID([^A-Za-z]|$)/i.test(l) ? "（この行は省略）" : l).join("\n");
+function chatContext(q) {
+  const cs = Object.keys(st.stage), about = cs.filter(c => c===ui.company || q.includes(c)), part = (name,rows) => `## ${name}\n${rows.length ? rows.join("\n") : "なし"}`;
+  const evs = events.filter(e => e.type!==DAILY && !e.cont && e.date>=T).sort((a,b) => (a.date+(a.start || "")).localeCompare(b.date+(b.start || ""))).slice(0,40);
+  return [`今日は${T}（${WD[day(T).getDay()]}）`,ui.company && `今見ている企業: ${ui.company}`,
+    part("企業（業界、志望度、段階、締切の有無）",cs.map(c => `- ${c}: ${[indOf(c),wishOf(c) || "志望度は未設定",STAGES[st.stage[c]],hasDue(c) ? "締切あり" : "締切なし",isPractice(c) && "対策企業（練習用）"].filter(Boolean).join("、")}`)),
+    part("就活の予定",evs.map(e => `- ${e.date} ${e.start || ""} ${full(e)}（${e.type}）`)),
+    part("残っているタスク",st.tasks.filter(t => !t.done).slice(0,40).map(t => `- ${t.due || "期限なし"} ${[t.company,t.title].filter(Boolean).join(" ")}${t.docs ? `（必要書類: ${t.docs}）` : ""}`)),
+    part("最近のメール",mails.filter(m => !["other","trash"].includes(m.cat)).slice(0,25).map(m => `- ${m.date} ${m.from}「${m.subject}」（${MAIL_CATS[m.cat]}）`)),
+    part("要返信のメールの本文",mails.filter(m => m.cat==="reply" || (m.company && about.includes(m.company))).slice(0,5).map(m => `### ${m.from}「${m.subject}」\n${hideSecret(m.body.slice(0,2000))}`)),
+    ...about.slice(0,3).map(c => part(`${c}の企業研究`,st.notes[c] ? [String(st.notes[c]).slice(0,12000)] : []))].filter(Boolean).join("\n\n");
+}
+const CHAT_ERR = {key:"合言葉が違います。",nokey:"ClaudeのAPIキーがまだ入っていません。",badkey:"ClaudeのAPIキーが使えません。スクリプト プロパティの CLAUDE_KEY を確認してください。",credit:"ClaudeのAPIの残高が足りません。",busy:"Claudeが混み合っています。少し待ってから、もう一度押してください。",limit:"今日話せる回数（100回）を超えました。",refusal:"この質問には答えられないとのことです。言い方を変えてみてください。"};
+let asking = "", chatPos = -1;
+const chatErr = el("p",{className:"err",role:"alert"}), chatLog = el("div",{className:"log",onscroll:() => { if (chatLog.isConnected) chatPos = chatLog.scrollHeight-chatLog.scrollTop-chatLog.clientHeight<40 ? -1 : chatLog.scrollTop; }});
+const chatForm = el("form",{className:"ask",onsubmit:e => { e.preventDefault(); askClaude(); }},el("textarea",{name:"q",rows:2,"aria-label":"Claudeへのメッセージ",placeholder:"Claudeに聞く",onkeydown:e => { if (e.key==="Enter" && !e.shiftKey && !e.isComposing && innerWidth>=900) { e.preventDefault(); askClaude(); } }}),el("button",{className:"btn main",name:"go"},"送る"));
+const chatBox = el("div",{className:"chat"},chatLog,chatErr,chatForm);
+async function askClaude() {
+  const box = chatForm.elements.q, q = box.value.trim(); if (!q || asking) return;
+  if (!gm.chat) { chatErr.textContent = "まだClaudeとつながっていません。上の説明を見てください。"; return; }
+  const c = ui.company, history = [...st.chat].sort((a,b) => a.t-b.t).slice(-10).flatMap(x => [{role:"user",content:x.q},{role:"assistant",content:x.a}]);
+  asking = q; box.value = ""; chatErr.textContent = ""; chatPos = -1; chatForm.elements.go.disabled = true; drawChat();
+  let r;
+  try { r = await (await fetch(mailApi(gm.url).href,{method:"POST",cache:"no-store",body:JSON.stringify({key:gm.key,op:"chat",context:chatContext(q),messages:[...history,{role:"user",content:q}]})})).json(); }
+  catch { r = {error:"net"}; }
+  asking = ""; chatForm.elements.go.disabled = false;
+  // 答えが来なかった質問は、入力欄に戻す
+  if (typeof r.text==="string" && r.text) { const t = Date.now(); st.chat = [...st.chat,{id:"c"+t,t,c,q,a:r.text+(r.cut ? "\n（長いので途中で切れました）" : "")}].sort((a,b) => a.t-b.t).slice(-40); save(); }
+  else { chatErr.textContent = CHAT_ERR[r.error] || "答えを受け取れませんでした。もう一度押してください。"; box.value ||= q; }
+  drawChat();
+}
+function drawChat() {
+  const say = (cls,who,text) => el("div",{className:"msg "+cls},el("span",{className:"sr"},who),el("div",{className:"bubble"},linkify(text)));
+  const tips = ["今週やることを整理して","要返信のメールの返信文を考えて","締切が近い企業を教えて"];
+  chatLog.replaceChildren(...[!gm.chat && el("div",{className:"box"},el("b",{},"Claudeとつなぐ設定がまだです"),el("p",{},"Gmailとつないだスクリプトの更新と、ClaudeのAPIキーが要ります。終わったら「確かめる」を押してください。"),btn("確かめる",async e => { e.target.disabled = true; chatErr.textContent = await fetchMail(gm) || (gm.chat ? "" : "まだつながっていません。"); drawChat(); })),
+    gm.chat && !st.chat.length && !asking && el("div",{},el("p",{className:"sub"},"企業・予定・タスク・メールの内容を見て答えます。予定の変更やメールの送信はしません。"),el("div",{className:"btns"},tips.map(t => btn(t,() => { chatForm.elements.q.value = t; askClaude(); })))),
+    ...[...st.chat].sort((a,b) => a.t-b.t).flatMap(x => [say("me","自分",x.q),say("ai","Claude",x.a)]),
+    ...(asking ? [say("me","自分",asking),el("p",{className:"sub",role:"status"},"Claudeが考えています…")] : []),
+    st.chat.length>0 && !asking && btn("会話を消す",() => { if (!confirm("Claudeとの会話を全部消しますか？ほかの端末からも消えます。")) return; st.chat = []; save(); drawChat(); })].filter(Boolean));
+  const to = chatPos; requestAnimationFrame(() => { chatLog.scrollTop = to<0 ? chatLog.scrollHeight : to; });
+}
 const rows = (list,f,none) => list.length ? list.map(x => f(x)) : [el("p",{className:"empty"},none)];
 const upcoming = () => events.filter(e => match(e) && e.date>=T).sort((a,b) => (a.date+(a.start||"")).localeCompare(b.date+(b.start||"")));
 // ホームに置けるもの：[名前, 「すべて見る」の行き先, 中身]
@@ -983,7 +1064,7 @@ function claudeWidget() {
   const [first,...rest] = nudges();
   return [first ? el("div",{className:"say"},el("div",{className:"bubble"},el("b",{},first.text),first.sub && el("div",{className:"s"},first.sub),el("div",{className:"btns"},first.act))) : allDone("今は伝えることがありません"),
     rest.length>0 && el("h3",{},"ほかにも",el("span",{className:"count"},String(rest.length))),...rest.map(n => el("button",{type:"button",className:"item",onclick:n.open},el("span",{className:"g"},el("span",{className:"t"},n.text),el("span",{className:"s"},n.sub)),el("span",{className:"go","aria-hidden":"true"},"›"))),
-    el("div",{className:"pad"},btn("Claude Duetを開く",() => openBeside(DUET)))];
+    el("div",{className:"pad btns",style:"margin:0"},btn("Claudeと話す",() => go("chat"),"btn main"),btn("Claude Duetを開く",() => openBeside(DUET)))];
 }
 function pipeWidget() {
   const main = companies(false).filter(c => !ui.company || c===ui.company), practice = companies(true).filter(c => !ui.company || c===ui.company), pill = c => el("button",{type:"button",className:"pill",onclick:() => show("companies",c)},c);
@@ -1042,7 +1123,7 @@ const companyErr = el("p",{className:"err",role:"alert"});
 const companyForm = el("form",{onsubmit:e => { e.preventDefault(); const f = e.target.elements, c = f.company.value.trim(); if (!c) return;
     if (Object.hasOwn(st.stage,c)) { companyErr.textContent = "この企業はもう入っています。"; return; }
     st.stage[c] = Number(f.stage.value); if (f.practice.checked) st.practice.push(c);
-    if (!save()) return; f.company.value = ""; syncCompanies(); show("companies",c); }},
+    st.added[c] = T; if (!save()) return; f.company.value = ""; syncCompanies(); tellCompanies(); show("companies",c); }},
   el("label",{},"企業名",el("input",{name:"company",required:true,autocomplete:"off"})),
   el("label",{},"選考の段階",el("select",{name:"stage"},STAGES.map((s,i) => el("option",{value:String(i)},s)))),
   el("label",{className:"check"},el("input",{type:"checkbox",name:"practice"}),"対策企業（面接・GDの練習用）"),companyErr,el("button",{className:"btn main"},"追加"));
@@ -1134,6 +1215,11 @@ function linkify(s) {
   }
   return [...out,s.slice(at)];
 }
+function lookView(c) {
+  const x = Object.hasOwn(gm.looked || {},c) ? gm.looked[c] : null;
+  if (!x) return [el("p",{className:"sub"},hasDue(c) ? "締切か期限つきのタスクがあるので、調べません。" : "まだ調べていません。次の朝に調べます。")];
+  return [el("p",{},`${label(x.date)} に調べました。${x.memo}`),x.url && el("a",{className:"link",href:x.url,target:"_blank",rel:"noopener noreferrer"},"見たページ")];
+}
 function loginView(c) {
   const url = Object.hasOwn(st.login,c) ? st.login[c] : "", err = el("p",{className:"err",role:"alert"});
   return [url ? siteLink({name:c+" マイページ",url}) : el("p",{className:"sub"},"まだありません。案内のメールが届いたら入ります。"),
@@ -1191,7 +1277,7 @@ const details = {
   gmail() {
     return [el("h2",{},"Gmailとの接続"),el("p",{},gm.raw ? `つながっています（${gm.me}）。最後に読み込んだのは ${new Date(gm.at).toLocaleString("ja-JP",{dateStyle:"short",timeStyle:"short"})}、${mails.length}件です。` : "Google Apps Script のURLと合言葉を入れてください。"),
       el("p",{className:"sub"},"受け取ったメールの削除や既読への変更はしません。送るのは、メールの画面で「送信」を押したときだけです。合言葉とメールはこのブラウザの中に保存します。"),
-      mailForm,!gm.key && moveLink(),gm.raw && el("div",{className:"btns"},btn("今すぐ読み込む",() => mailForm.requestSubmit()),btn("接続をやめる",() => { if (!confirm("接続をやめて、合言葉と読み込んだメールをこの端末から消しますか？")) return; localStorage.removeItem(MAIL_KEY); localStorage.removeItem(SYNC_KEY); gm = {url:"",key:"",at:0,me:"",can:false,drafts:[],raw:null}; mailForm.elements.url.value = ""; buildMails(); render(); }))];
+      mailForm,!gm.key && moveLink(),gm.raw && el("div",{className:"btns"},btn("今すぐ読み込む",() => mailForm.requestSubmit()),btn("接続をやめる",() => { if (!confirm("接続をやめて、合言葉と読み込んだメールをこの端末から消しますか？")) return; localStorage.removeItem(MAIL_KEY); localStorage.removeItem(SYNC_KEY); gm = {url:"",key:"",at:0,me:"",can:false,chat:false,ask:null,looked:{},drafts:[],raw:null}; mailForm.elements.url.value = ""; buildMails(); render(); }))];
   },
   sites() {
     const rest = SITES.filter(([,u]) => !st.sites.some(x => x.url===u));
@@ -1243,8 +1329,10 @@ const details = {
     const ev = events.filter(e => e.company===c), ms = mails.filter(m => m.company===c), ts = st.tasks.filter(t => t.company===c);
     const sel = el("select",{onchange:e => { st.stage[c] = Number(e.target.value); save(); render(); }},STAGES.map((s,i) => el("option",{value:String(i),selected:st.stage[c]===i},s)));
     const check = el("input",{type:"checkbox",checked:isPractice(c),onchange:e => { st.practice = e.target.checked ? [...st.practice,c] : st.practice.filter(x => x!==c); save(); render(); }});
-    return [el("h2",{},c," ",isPractice(c) && tag("対策企業")),el("label",{},"選考の段階",sel),el("label",{className:"check"},check,"対策企業（面接・GDの練習用）にする"),el("h3",{},"ログインページ"),...loginView(c),el("h3",{},"企業研究"),...noteView(c),el("h3",{},"予定"),ev.map(e => eventRow(e)),el("h3",{},"メール"),ms.map(m => mailRow(m)),el("h3",{},"タスク"),ts.map(taskRow),
-      el("div",{className:"btns"},btn("一覧から外す",() => { if (!confirm(`${c}を企業の一覧から外しますか？予定・メール・タスクは残ります。`)) return; delete st.stage[c]; delete st.login[c]; st.practice = st.practice.filter(x => x!==c); if (ui.company===c) ui.company = ""; save(); syncCompanies(); show(); }))];
+    return [el("h2",{},c," ",isPractice(c) && tag("対策企業")),btn("この企業についてClaudeに聞く",() => { ui.company = c; go("chat"); }),el("label",{},"選考の段階",sel),
+      el("label",{},"業界",el("select",{onchange:e => { st.ind[c] = e.target.value; save(); render(); }},INDS.map(([n]) => el("option",{value:n,selected:indOf(c)===n},n)))),
+      el("label",{},"志望度",el("select",{onchange:e => { st.wish[c] = e.target.value; save(); render(); }},["",...WISH].map(w => el("option",{value:w,selected:wishOf(c)===w},w || "未設定")))),el("label",{className:"check"},check,"対策企業（面接・GDの練習用）にする"),el("h3",{},"ログインページ"),...loginView(c),el("h3",{},"締切調べ（毎朝6時ごろ）"),...lookView(c),el("h3",{},"企業研究"),...noteView(c),el("h3",{},"予定"),ev.map(e => eventRow(e)),el("h3",{},"メール"),ms.map(m => mailRow(m)),el("h3",{},"タスク"),ts.map(taskRow),
+      el("div",{className:"btns"},btn("一覧から外す",() => { if (!confirm(`${c}を企業の一覧から外しますか？予定・メール・タスクは残ります。`)) return; for (const k of ["stage","login","ind","wish","added"]) delete st[k][c]; st.practice = st.practice.filter(x => x!==c); if (ui.company===c) ui.company = ""; save(); syncCompanies(); show(); }))];
   }
 };
 function editForm(e,m) {
@@ -1353,6 +1441,9 @@ const was = gm; gm = {...gm,me:"me.job@gmail.com"}; const ra = (subject,body,nam
   console.assert(!badAddr("a@b.jp, c@d.jp") && !badAddr("O, A <o@corp.jp>, x@y.jp") && !badAddr("ａ＠b.jp") && badAddr("a@b.jp, tanaka") && badAddr("a@b") && badAddr("a@b.jp, x@corp"),"アドレスの間違い");
   const dt = readData("就活\n企業|A社|https://a.jp/login\n企業|B社|javascript:alert(1)\n企業|C社|https://www.google.com/url?q=https://c.jp/l?a%3D1&sa=E\n締切|A社|2027-01-15|17:00|ES|ESを出す|履歴書、成績証明書|m1\n締切|A社|2027-02-31||ES|x||\n締切|A社|||ES|x||");
   console.assert(dt.companies.length===3 && dt.companies[2].url==="https://c.jp/l?a=1" && dt.companies[0].url==="https://a.jp/login" && dt.companies[1].url==="" && dt.tasks.length===1 && dt.tasks[0].title==="ESを出す（17:00まで）" && dt.tasks[0].docs==="履歴書、成績証明書","Claudeのデータの読み取り");
+  const d2 = readData("調査|A社|2026-12-30|まだ公開なし|https://a.jp/\n締切|A社|2027-06-01||ES|x|||javascript:alert(1)\n締切|A社|2027-06-02||ES|x|||https://a.jp/es");
+  console.assert(d2.looked["A社"].url==="https://a.jp/" && d2.tasks[0].src==="" && d2.tasks[1].src==="https://a.jp/es","締切調べの読み取り");
+  console.assert(!/abc123|9999/.test(hideSecret("件名\nログインID：abc123\nパスワード: 9999")) && hideSecret("a\nb")==="a\nb","IDとパスワードをClaudeに渡さない");
   const pl = h => plainOf(cleanHtml(h));
   console.assert(pl('a<div><br></div><div>b</div>')==="a\n\nb" && pl('<div>a<br>b</div><ul><li>c</li></ul><ol><li>d</li><li><a href="https://a.jp/">e</a></li></ol>')==="a\nb\n・c\n1. d\n2. e (https://a.jp/)","飾りのない文");
   const ch = (h,o) => el("div",{},cleanHtml(h,o)).innerHTML;
