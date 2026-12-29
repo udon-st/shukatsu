@@ -512,11 +512,17 @@ const ASK_MARK = /^【アプリ用依頼】/;
 const isDue = e => ["ES","適性検査"].includes(e.type) || /締切|〆切/.test(e.title);
 const hasDue = c => events.some(e => e.company===c && e.date>=T && isDue(e)) || st.tasks.some(t => t.company===c && !t.done && t.due>=T);
 const askText = () => ["就活アプリが書いた企業の一覧です。毎朝の締切調べに使います。消さないでください。","企業|名前|追加した日|締切|段階",...Object.keys(st.stage).map(c => ["企業",c.replace(/[|\n]/g," "),st.added[c] || "",hasDue(c) ? "あり" : "なし",STAGES[st.stage[c]]].join("|"))].join("\n");
-async function tellCompanies() {
-  if (!gm.can || !Object.keys(st.stage).length) return;
-  const body = askText(), flat = x => x.replace(/\s+/g," ").trim(); if (gm.ask && flat(gm.ask.body)===flat(body)) return;
-  const r = await writeMail("draft",{...(gm.ask && {draft:gm.ask.id}),subject:"【アプリ用依頼】企業の一覧です（送らないでください）",body});
-  gm.ask = r.ok ? {id:String(r.draft),body} : null; saveMail();
+let telling = false;
+async function tellCompanies(extra = []) {
+  if (telling || !gm.can || !Object.keys(st.stage).length) return;
+  const body = askText(), flat = x => x.replace(/\s+/g," ").trim(); telling = true;
+  try {
+    // 2台が同時に書いて2通になったら、このアプリが書いた余りを消す
+    for (const id of extra) await writeMail("discard",{draft:id});
+    if (gm.ask && flat(gm.ask.body)===flat(body)) return;
+    const r = await writeMail("draft",{...(gm.ask && {draft:gm.ask.id}),subject:"【アプリ用依頼】企業の一覧です（送らないでください）",body});
+    gm.ask = r.ok ? {id:String(r.draft),body} : null; saveMail();
+  } finally { telling = false; }
 }
 const fileList = a => (Array.isArray(a) ? a : []).filter(isObj).map(f => ({msg:String(f.msg),part:String(f.part),name:String(f.name),type:String(f.type),size:Number(f.size) || 0}));
 async function fetchMail(c) {
@@ -531,7 +537,7 @@ async function fetchMail(c) {
     gm = {...c,url:u.href,at:Date.now(),me:str(d.me),can:d.can===true,chat:d.chat===true,tick:Number(d.tick) || 0,drafts:(Array.isArray(d.drafts) ? d.drafts : []).filter(x => x && x.id && Number.isFinite(x.time)).map(x => ({id:String(x.id),thread:str(x.thread),time:x.time,to:str(x.to),cc:str(x.cc),bcc:str(x.bcc),subject:str(x.subject).replace(CLAUDE_MARK,""),body:str(x.body),html:str(x.html),files:Number(x.files) || 0,list:fileList(x.list),at:Number(x.at) || 0,failed:!!x.failed,claude:!!x.claude || CLAUDE_MARK.test(str(x.subject))})),raw:d.threads.filter(m => m && m.id && Number.isFinite(m.time)).map(m => ({id:String(m.id),thread:str(m.thread),time:m.time,sent:!!m.sent,unread:!!m.unread,bulk:!!m.bulk,from:str(m.from),replyTo:str(m.replyTo),via:str(m.via),subject:str(m.subject),body:str(m.body),to:str(m.to),cc:str(m.cc),count:Number(m.count) || 1,files:fileList(m.files)}))};
     const data = gm.drafts.filter(x => DATA_MARK.test(x.subject)), asks = gm.drafts.filter(x => ASK_MARK.test(x.subject)); gm.drafts = gm.drafts.filter(x => !data.includes(x) && !asks.includes(x));
     gm.ask = asks.length ? {id:asks[0].id,body:asks[0].body} : null; gm.looked = {};
-    buildMails(); data.forEach(x => importData(x.body)); tellCompanies(); return saveMail() ? "" : "読み込みましたが、この端末に保存できませんでした。";
+    buildMails(); data.forEach(x => importData(x.body)); tellCompanies(asks.slice(1).map(x => x.id)); return saveMail() ? "" : "読み込みましたが、この端末に保存できませんでした。";
   } catch { return "つながりませんでした。URLと、デプロイの「アクセスできるユーザー：全員」を確認してください。"; }
 }
 // 送信と下書きの保存。{ok} か {error:理由の文} を返す
